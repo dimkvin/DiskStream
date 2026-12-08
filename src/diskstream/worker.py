@@ -1,0 +1,397 @@
+from __future__ import annotations
+
+import os
+import subprocess
+import tempfile
+import threading
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+from typing import BinaryIO
+
+from PySide6.QtCore import QThread, Signal
+
+from .core import (
+    DiskStreamError,
+    check_write_target,
+    enumerate_disks,
+    format_bytes,
+    remote_shell_path,
+    resolve_command,
+    shell_command_for_remote_temp,
+    verify_device_identity,
+    xz_uncompressed_size,
+)
+from .privileged import PrivilegedClient
+
+
+@dataclass
+class OperationSpec:
+    direction: str  # "read" or "write"
+    disk_path: str
+    sector_size: int
+    disk_size_bytes: int
+    start_lba: int
+    end_lba_inclusive: int
+    storage_kind: str  # "local", "smb", "ssh"
+    directory: str
+    filename: str
+    ssh_host: str = ""
+    ssh_user: str = ""
+    ssh_port: int = 22
+    compression_level: int = 3
+    disk_major_minor: str = ""
+    disk_serial: str = ""
+    disk_wwn: str = ""
+    clone_gpt: bool = False
+
+
+class OperationWorker(QThread):
+    log = Signal(str)
+    progress = Signal(int)
+
+    def __init__(self, spec: OperationSpec, privileged: PrivilegedClient, parent=None):
+        super().__init__(parent)
+        self.spec = spec
+        self.privileged = privileged
+        self._cancel = threading.Event()
+        self._proc_lock = threading.Lock()
+        self._processes: list[subprocess.Popen] = []
+        self._last_progress_bytes = 0
+        self._total_bytes = 0
+        self.success = False
+        self.message = "Операция не завершена."
+
+    def request_cancel(self) -> None:
+        self._cancel.set()
+        with self._proc_lock:
+            for proc in self._processes:
+                if proc.poll() is None:
+                    try:
+                        proc.terminate()
+                    except OSError:
+                        pass
+        # dd выполняется в отдельном pkexec-процессе. Остановка его закрывает
+        # текущий поток и не оставляет незаметно работающий root-помощник.
+        self.privileged.abort()
+
+    def _register(self, *processes: subprocess.Popen) -> None:
+        with self._proc_lock:
+            self._processes = list(processes)
+
+    def _clear_processes(self) -> None:
+        with self._proc_lock:
+            self._processes = []
+
+    def _ssh_base(self) -> list[str]:
+        target = f"{self.spec.ssh_user}@{self.spec.ssh_host}" if self.spec.ssh_user else self.spec.ssh_host
+        return [
+            resolve_command("ssh") or "ssh",
+            "-p",
+            str(self.spec.ssh_port),
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "ConnectTimeout=12",
+            "-o",
+            "ServerAliveInterval=20",
+            "-o",
+            "ServerAliveCountMax=3",
+            target,
+        ]
+
+    def _remote_file(self) -> str:
+        directory = self.spec.directory.rstrip("/") or "/"
+        return f"{directory}/{self.spec.filename}" if directory != "/" else f"/{self.spec.filename}"
+
+    def _privileged_request(self, action: str, byte_count: int) -> dict:
+        return {
+            "action": action,
+            "disk_path": self.spec.disk_path,
+            "sector_size": self.spec.sector_size,
+            "disk_size_bytes": self.spec.disk_size_bytes,
+            "start_lba": self.spec.start_lba,
+            "byte_count": byte_count,
+            "disk_major_minor": self.spec.disk_major_minor,
+            "disk_serial": self.spec.disk_serial,
+            "disk_wwn": self.spec.disk_wwn,
+            "clone_gpt": self.spec.clone_gpt,
+        }
+
+    def _progress_callback(self, copied: int) -> None:
+        self._last_progress_bytes = copied
+        self.progress.emit(int(min(99, copied * 100 / max(self._total_bytes, 1))))
+
+    @staticmethod
+    def _read_stderr(process: subprocess.Popen) -> str:
+        if process.stderr is None:
+            return ""
+        return process.stderr.read().decode("utf-8", errors="replace").strip()
+
+    def _wait_process(self, process: subprocess.Popen, title: str) -> None:
+        try:
+            code = process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            code = process.wait()
+        message = self._read_stderr(process)
+        if code != 0:
+            raise DiskStreamError(message or f"{title}: код возврата {code}.")
+
+    def _read_to_local(self, final_path: Path, temp_path: Path, byte_count: int) -> None:
+        with open(temp_path, "wb") as output:
+            p_xz = subprocess.Popen(
+                [resolve_command("xz") or "xz", f"-{self.spec.compression_level}", "-T0", "-c"],
+                stdin=subprocess.PIPE,
+                stdout=output,
+                stderr=subprocess.PIPE,
+                bufsize=0,
+            )
+            self._register(p_xz)
+            try:
+                assert p_xz.stdin is not None
+                self.privileged.read_stream(
+                    self._privileged_request("read", byte_count),
+                    p_xz.stdin,
+                    byte_count,
+                    self._cancel,
+                    self._progress_callback,
+                )
+            except Exception:
+                if p_xz.poll() is None:
+                    p_xz.terminate()
+                raise
+            finally:
+                if p_xz.stdin and not p_xz.stdin.closed:
+                    p_xz.stdin.close()
+            output.flush()
+            os.fsync(output.fileno())
+        self._wait_process(p_xz, "Сжатие XZ")
+        if self._cancel.is_set():
+            raise DiskStreamError("Чтение отменено. Частичный файл удалён.")
+        test = subprocess.run([resolve_command("xz") or "xz", "-t", str(temp_path)], capture_output=True, text=True, check=False)
+        if test.returncode != 0:
+            raise DiskStreamError(test.stderr.strip() or "Проверка созданного XZ-образа не пройдена.")
+        os.replace(temp_path, final_path)
+
+    def _read_to_ssh(self, remote_final: str, byte_count: int) -> None:
+        remote_temp = remote_final + f".{uuid.uuid4().hex}.partial"
+        remote_cmd = shell_command_for_remote_temp(remote_temp)
+        p_ssh = subprocess.Popen(self._ssh_base() + [remote_cmd], stdin=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
+        assert p_ssh.stdin is not None
+        p_xz = subprocess.Popen(
+            [resolve_command("xz") or "xz", f"-{self.spec.compression_level}", "-T0", "-c"],
+            stdin=subprocess.PIPE,
+            stdout=p_ssh.stdin,
+            stderr=subprocess.PIPE,
+            bufsize=0,
+        )
+        p_ssh.stdin.close()
+        self._register(p_xz, p_ssh)
+        try:
+            assert p_xz.stdin is not None
+            self.privileged.read_stream(
+                self._privileged_request("read", byte_count),
+                p_xz.stdin,
+                byte_count,
+                self._cancel,
+                self._progress_callback,
+            )
+            p_xz.stdin.close()
+            self._wait_process(p_xz, "Сжатие XZ")
+            self._wait_process(p_ssh, "SSH-передача")
+            if self._cancel.is_set():
+                raise DiskStreamError("Передача отменена. Временный файл на сервере будет удалён.")
+            commit_command = f"mv -f -- {remote_shell_path(remote_temp)} {remote_shell_path(remote_final)}"
+            commit = subprocess.run(
+                self._ssh_base() + [commit_command], capture_output=True, text=True, timeout=30, check=False
+            )
+            if commit.returncode != 0:
+                raise DiskStreamError(commit.stderr.strip() or "Не удалось переименовать временный образ на SSH-сервере.")
+        except Exception:
+            for proc in (p_xz, p_ssh):
+                if proc.poll() is None:
+                    proc.terminate()
+            subprocess.run(
+                self._ssh_base() + [f"rm -f -- {remote_shell_path(remote_temp)}"],
+                capture_output=True,
+                check=False,
+            )
+            raise
+
+    def _read(self) -> None:
+        current = next((d for d in enumerate_disks(include_loop=True) if d.path == self.spec.disk_path), None)
+        if current is None:
+            raise DiskStreamError(f"Исходное устройство {self.spec.disk_path} больше не обнаружено.")
+        selected = _snapshot_disk(self.spec)
+        verify_device_identity(selected, current)
+        start = self.spec.start_lba
+        sectors = self.spec.end_lba_inclusive - start + 1
+        byte_start = start * self.spec.sector_size
+        byte_count = sectors * self.spec.sector_size
+        if sectors <= 0 or byte_start + byte_count > self.spec.disk_size_bytes:
+            raise DiskStreamError("Выбранный диапазон выходит за пределы исходного диска.")
+        self._total_bytes = byte_count
+        self._last_progress_bytes = 0
+        if self.spec.storage_kind in {"local", "smb"}:
+            directory = Path(self.spec.directory).expanduser().resolve()
+            if not directory.is_dir():
+                raise DiskStreamError(f"Каталог назначения не существует: {directory}")
+            final_path = directory / self.spec.filename
+            fd, temp_name = tempfile.mkstemp(prefix=self.spec.filename + ".", suffix=".partial", dir=str(directory))
+            os.close(fd)
+            temp_path = Path(temp_name)
+            try:
+                self.log.emit(f"Читаю {self.spec.disk_path}: LBA {start}–{self.spec.end_lba_inclusive} ({format_bytes(byte_count)}).")
+                self._read_to_local(final_path, temp_path, byte_count)
+            finally:
+                try:
+                    temp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+        else:
+            remote_final = self._remote_file()
+            self.log.emit(f"Передаю образ по SSH: {remote_final}")
+            self._read_to_ssh(remote_final, byte_count)
+        self.progress.emit(100)
+        self.log.emit("Образ создан и поток XZ завершился без ошибок.")
+
+    def _get_image_size_local(self, path: str) -> int:
+        size = xz_uncompressed_size(path)
+        check = subprocess.run([resolve_command("xz") or "xz", "-t", path], capture_output=True, text=True, check=False)
+        if check.returncode != 0:
+            raise DiskStreamError(check.stderr.strip() or "XZ-проверка образа не пройдена.")
+        return size
+
+    def _get_image_size_remote(self, remote_file: str) -> int:
+        command = f"xz --robot --list {remote_shell_path(remote_file)}"
+        proc = subprocess.run(self._ssh_base() + [command], capture_output=True, text=True, check=False)
+        if proc.returncode != 0:
+            raise DiskStreamError(proc.stderr.strip() or "Не удалось получить размер удалённого XZ-образа.")
+        for line in proc.stdout.splitlines():
+            fields = line.split("\t")
+            if fields and fields[0] == "file" and len(fields) >= 5:
+                try:
+                    result = int(fields[4])
+                except ValueError:
+                    continue
+                if result > 0:
+                    return result
+        raise DiskStreamError("Удалённый xz не сообщил размер распакованного образа.")
+
+    def _test_remote_image(self, remote_file: str) -> None:
+        command = f"xz -t {remote_shell_path(remote_file)}"
+        proc = subprocess.run(self._ssh_base() + [command], capture_output=True, text=True, check=False)
+        if proc.returncode != 0:
+            raise DiskStreamError(proc.stderr.strip() or "Удалённый XZ-образ не прошёл проверку целостности.")
+
+    def _write(self) -> None:
+        p_ssh = None
+        source_path = ""
+        if self.spec.storage_kind in {"local", "smb"}:
+            source_path = str((Path(self.spec.directory).expanduser() / self.spec.filename).resolve())
+            if not Path(source_path).is_file():
+                raise DiskStreamError(f"Файл образа не найден: {source_path}")
+            self.log.emit("Проверяю целостность XZ-образа…")
+            image_bytes = self._get_image_size_local(source_path)
+        else:
+            remote_file = self._remote_file()
+            self.log.emit("Читаю метаданные удалённого образа…")
+            image_bytes = self._get_image_size_remote(remote_file)
+            self.log.emit("Проверяю целостность удалённого XZ-образа…")
+            self._test_remote_image(remote_file)
+
+        current = next((d for d in enumerate_disks(include_loop=True) if d.path == self.spec.disk_path), None)
+        if current is None:
+            raise DiskStreamError(f"Целевое устройство {self.spec.disk_path} больше не обнаружено.")
+        selected = _snapshot_disk(self.spec)
+        verify_device_identity(selected, current)
+        check_write_target(current, self.spec.start_lba, image_bytes)
+        if image_bytes % self.spec.sector_size:
+            raise DiskStreamError("Размер образа не кратен логическому размеру сектора.")
+
+        # Только после всех локальных проверок открываем поток распаковки/SSH.
+        if self.spec.storage_kind in {"local", "smb"}:
+            p_xz = subprocess.Popen(
+                [resolve_command("xz") or "xz", "-d", "-c", source_path], stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0
+            )
+            source = p_xz.stdout
+        else:
+            remote_file = self._remote_file()
+            p_ssh = subprocess.Popen(
+                self._ssh_base() + [f"cat -- {remote_shell_path(remote_file)}"],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0,
+            )
+            assert p_ssh.stdout is not None
+            p_xz = subprocess.Popen(
+                [resolve_command("xz") or "xz", "-d", "-c"], stdin=p_ssh.stdout, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0
+            )
+            p_ssh.stdout.close()
+            source = p_xz.stdout
+
+        self._total_bytes = image_bytes
+        self._last_progress_bytes = 0
+        self.log.emit(
+            f"Записываю {format_bytes(image_bytes)} в {self.spec.disk_path}, "
+            f"начальный LBA {self.spec.start_lba}."
+        )
+        self._register(*(p for p in (p_xz, p_ssh) if p is not None))
+        try:
+            assert source is not None
+            self.privileged.write_stream(
+                self._privileged_request("write", image_bytes),
+                source,
+                image_bytes,
+                self._cancel,
+                self._progress_callback,
+            )
+        except Exception:
+            for proc in (p_xz, p_ssh):
+                if proc is not None and proc.poll() is None:
+                    proc.terminate()
+            raise
+        finally:
+            if source is not None and not source.closed:
+                source.close()
+
+        self._wait_process(p_xz, "Распаковка XZ")
+        if p_ssh is not None:
+            self._wait_process(p_ssh, "SSH-чтение")
+        if self._cancel.is_set():
+            raise DiskStreamError("Запись отменена. Целевой диск содержит частично записанный образ.")
+        subprocess.run([resolve_command("sync") or "sync"], check=False)
+        self.progress.emit(100)
+        self.log.emit("Запись завершена. Буферы сброшены командой sync.")
+
+    def run(self) -> None:
+        try:
+            if not self.privileged.ready:
+                raise DiskStreamError(self.privileged.error or "Нет активной Polkit-аутентификации. Перезапроси права.")
+            if self.spec.direction == "read":
+                self._read()
+            elif self.spec.direction == "write":
+                self._write()
+            else:
+                raise DiskStreamError(f"Неизвестный режим: {self.spec.direction}")
+            self.success = True
+            self.message = "Операция успешно завершена."
+        except Exception as exc:
+            self.success = False
+            self.message = str(exc)
+        finally:
+            self._clear_processes()
+
+
+def _snapshot_disk(spec: OperationSpec):
+    from .core import Disk
+
+    return Disk(
+        path=spec.disk_path,
+        name=Path(spec.disk_path).name,
+        size_bytes=spec.disk_size_bytes,
+        logical_sector_size=spec.sector_size,
+        physical_sector_size=spec.sector_size,
+        major_minor=spec.disk_major_minor,
+        serial=spec.disk_serial,
+        wwn=spec.disk_wwn,
+    )

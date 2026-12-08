@@ -1,0 +1,64 @@
+[project]
+name = "diskstream"
+version = "0.2.1"
+description = "Потоковое резервирование и восстановление диапазонов физических дисков"
+readme = "README.md"
+requires-python = ">=3.11"
+authors = [
+    { name = "Сергиенко Дмитрий (@Dimkvin)", email = "dimkvin@ya.ru" },
+    { name = "OpenAI ChatGPT" }
+]
+dependencies = [
+    "PySide6>=6.8",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+]
+
+[project.scripts]
+diskstream = "diskstream.app:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/diskstream"]
+
+[tool.uv.workspace]
+# pyencase подключается как git-сабмодуль в ./tools/pyencase.
+members = ["tools/pyencase"]
+
+[tool.pyencase]
+homename = "DiskStream"
+display_name = "DiskStream"
+src_path = "src"
+icon = "resources/diskstream.ico"
+output_dir = "output"
+
+[tool.pyencase.nuitka]
+# Nuitka запускает пакетный __main__.py с корректным __package__, как `python -m diskstream`.
+python_flags = ["-m"]
+plugins = ["pyside6"]
+# Для первых сборок быстрее линковка; при выпуске можно включить LTO.
+lto = "no"
+qt_translations = ["qtbase_ru"]
+
+[tool.pyencase.installer]
+vendor_org = "DiskStream"
+# Утилиты, которые приложение вызывает из PATH. В .deb они попадут в Depends,
+# но Nuitka/PySide6/Python будут поставляться внутри standalone-сборки.
+depends = [
+    "coreutils",
+    "util-linux",
+    "xz-utils",
+    "openssh-client",
+    "pkexec",
+    "cifs-utils",
+]
+# pyencase копирует vendor_tools в каталог рядом с собранным приложением.
+vendor_data_dirs = ["vendor_tools"]
+vendor_exclude = ["README.md", ".gitkeep"]
+
