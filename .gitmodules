@@ -1,0 +1,3 @@
+[submodule "tools/pyencase"]
+	path = tools/pyencase
+	url = https://github.com/dimkvin/pyencase

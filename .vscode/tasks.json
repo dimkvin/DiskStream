@@ -1,0 +1,14 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "DiskStream — собрать пустой DEB зависимостей",
+      "type": "shell",
+      "command": "python tools/build_system_deps_deb.py",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    }
+  ]
+}

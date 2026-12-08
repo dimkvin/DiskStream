@@ -1,0 +1,22 @@
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.coverage
+.ruff_cache/
+
+# Nuitka / pyencase output
+/bin/exe/*
+!/bin/exe/.gitkeep
+/output/
+*.dist/
+*.build/
+*.egg-info/
+
+# Local IDE state
+.vscode/.ropeproject/
+
+# External platform tools: developer downloads binaries here; never commit them.
+/vendor_tools/*
+!/vendor_tools/.gitkeep
+!/vendor_tools/README.md
