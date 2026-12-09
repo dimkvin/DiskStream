@@ -134,6 +134,85 @@ def test_loop_devices_are_hidden_unless_explicitly_requested(monkeypatch):
     assert [disk.path for disk in core.enumerate_disks(include_loop=True)] == ["/dev/sda", "/dev/loop0"]
 
 
+def test_enumerate_disks_uses_windows_storage_api_without_lsblk(monkeypatch):
+    from types import SimpleNamespace
+
+    from diskstream import windows_devices
+
+    expected = [
+        Disk(
+            path=r"\\.\PhysicalDrive2",
+            name="PhysicalDrive2",
+            size_bytes=4096,
+            logical_sector_size=512,
+            physical_sector_size=4096,
+        )
+    ]
+    monkeypatch.setattr(core, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(windows_devices, "enumerate_windows_disks", lambda: expected)
+    monkeypatch.setattr(
+        core,
+        "require_commands",
+        lambda *_: pytest.fail("Windows disk enumeration must not require lsblk"),
+    )
+
+    assert core.enumerate_disks() == expected
+
+
+def test_path_backing_disks_uses_windows_storage_mounts_without_findmnt_or_lsblk(monkeypatch):
+    from types import SimpleNamespace
+
+    from diskstream import windows_devices
+
+    disk = Disk(
+        path=r"\\.\PhysicalDrive2",
+        name="PhysicalDrive2",
+        size_bytes=4096,
+        logical_sector_size=512,
+        physical_sector_size=4096,
+        partitions=(
+            Partition(
+                path=r"\\.\PhysicalDrive2#Partition1",
+                name="Partition 1",
+                start_lba=0,
+                sectors=8,
+                size_bytes=4096,
+                mountpoints=("D:\\",),
+            ),
+        ),
+    )
+    monkeypatch.setattr(core, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(windows_devices, "enumerate_windows_disks", lambda: [disk])
+
+    assert core.path_backing_disks("D:\\images") == {disk.path}
+
+
+def test_path_is_on_disk_uses_windows_mount_paths(monkeypatch):
+    from types import SimpleNamespace
+
+    disk = Disk(
+        path=r"\\.\PhysicalDrive2",
+        name="PhysicalDrive2",
+        size_bytes=4096,
+        logical_sector_size=512,
+        physical_sector_size=4096,
+        partitions=(
+            Partition(
+                path=r"\\.\PhysicalDrive2#Partition1",
+                name="Partition 1",
+                start_lba=0,
+                sectors=8,
+                size_bytes=4096,
+                mountpoints=("D:\\",),
+            ),
+        ),
+    )
+    monkeypatch.setattr(core, "os", SimpleNamespace(name="nt"))
+
+    assert core.path_is_on_disk("D:\\images", disk)
+    assert not core.path_is_on_disk("E:\\images", disk)
+
+
 if __name__ == "__main__":
     unittest.main()
 

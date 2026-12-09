@@ -15,6 +15,10 @@ XZ Utils для сжатия и отдельный UAC-помощник для �
 `vendor_tools/` копируется pyencase рядом с onefile EXE. OpenSSH Client остаётся системной
 зависимостью Windows и не упаковывается.
 
+Список дисков и привязка каталогов к физическим накопителям в Windows получаются через
+встроенный PowerShell Storage API (`Get-Disk`, `Get-Partition`, `Get-Volume`). Утилиты
+Linux `lsblk` и `findmnt` в Windows-сборке не нужны.
+
 ## Привилегии и безопасность записи
 
 Обычный GUI запускает отдельный помощник через UAC. Помощник проверяет PID и аутентификацию
