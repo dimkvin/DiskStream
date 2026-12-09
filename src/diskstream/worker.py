@@ -57,6 +57,7 @@ class OperationWorker(QThread):
         self._cancel = threading.Event()
         self._proc_lock = threading.Lock()
         self._processes: list[subprocess.Popen] = []
+        self._creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
         self._last_progress_bytes = 0
         self._total_bytes = 0
         self.success = False
@@ -129,12 +130,30 @@ class OperationWorker(QThread):
         return process.stderr.read().decode("utf-8", errors="replace").strip()
 
     def _wait_process(self, process: subprocess.Popen, title: str) -> None:
-        try:
-            code = process.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            code = process.wait()
+        # XZ may legitimately need much longer than a few seconds to finish a
+        # multi-gigabyte image after the last input byte has been delivered.
+        # Do not kill a healthy compressor on an arbitrary timeout; only stop
+        # it when the user explicitly cancels the operation.
+        while True:
+            try:
+                code = process.wait(timeout=0.25)
+                break
+            except subprocess.TimeoutExpired:
+                if not self._cancel.is_set():
+                    continue
+                if process.poll() is None:
+                    process.terminate()
+                    try:
+                        code = process.wait(timeout=3.0)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        code = process.wait()
+                else:
+                    code = process.wait()
+                break
         message = self._read_stderr(process)
+        if self._cancel.is_set():
+            raise DiskStreamError(f"{title}: операция отменена пользователем.")
         if code != 0:
             raise DiskStreamError(message or f"{title}: код возврата {code}.")
 
@@ -146,6 +165,7 @@ class OperationWorker(QThread):
                 stdout=output,
                 stderr=subprocess.PIPE,
                 bufsize=0,
+                creationflags=self._creationflags,
             )
             self._register(p_xz)
             try:
@@ -169,7 +189,10 @@ class OperationWorker(QThread):
         self._wait_process(p_xz, "Сжатие XZ")
         if self._cancel.is_set():
             raise DiskStreamError("Чтение отменено. Частичный файл удалён.")
-        test = subprocess.run([resolve_command("xz") or "xz", "-t", str(temp_path)], capture_output=True, text=True, check=False)
+        test = subprocess.run(
+            [resolve_command("xz") or "xz", "-t", str(temp_path)],
+            capture_output=True, text=True, check=False, creationflags=self._creationflags,
+        )
         if test.returncode != 0:
             raise DiskStreamError(test.stderr.strip() or "Проверка созданного XZ-образа не пройдена.")
         os.replace(temp_path, final_path)
@@ -177,7 +200,10 @@ class OperationWorker(QThread):
     def _read_to_ssh(self, remote_final: str, byte_count: int) -> None:
         remote_temp = remote_final + f".{uuid.uuid4().hex}.partial"
         remote_cmd = shell_command_for_remote_temp(remote_temp)
-        p_ssh = subprocess.Popen(self._ssh_base() + [remote_cmd], stdin=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
+        p_ssh = subprocess.Popen(
+            self._ssh_base() + [remote_cmd], stdin=subprocess.PIPE, stderr=subprocess.PIPE,
+            bufsize=0, creationflags=self._creationflags,
+        )
         assert p_ssh.stdin is not None
         p_xz = subprocess.Popen(
             [resolve_command("xz") or "xz", f"-{self.spec.compression_level}", "-T0", "-c"],
@@ -185,6 +211,7 @@ class OperationWorker(QThread):
             stdout=p_ssh.stdin,
             stderr=subprocess.PIPE,
             bufsize=0,
+            creationflags=self._creationflags,
         )
         p_ssh.stdin.close()
         self._register(p_xz, p_ssh)
@@ -204,7 +231,8 @@ class OperationWorker(QThread):
                 raise DiskStreamError("Передача отменена. Временный файл на сервере будет удалён.")
             commit_command = f"mv -f -- {remote_shell_path(remote_temp)} {remote_shell_path(remote_final)}"
             commit = subprocess.run(
-                self._ssh_base() + [commit_command], capture_output=True, text=True, timeout=30, check=False
+                self._ssh_base() + [commit_command], capture_output=True, text=True,
+                timeout=30, check=False, creationflags=self._creationflags,
             )
             if commit.returncode != 0:
                 raise DiskStreamError(commit.stderr.strip() or "Не удалось переименовать временный образ на SSH-сервере.")
@@ -216,6 +244,7 @@ class OperationWorker(QThread):
                 self._ssh_base() + [f"rm -f -- {remote_shell_path(remote_temp)}"],
                 capture_output=True,
                 check=False,
+                creationflags=self._creationflags,
             )
             raise
 
@@ -258,14 +287,20 @@ class OperationWorker(QThread):
 
     def _get_image_size_local(self, path: str) -> int:
         size = xz_uncompressed_size(path)
-        check = subprocess.run([resolve_command("xz") or "xz", "-t", path], capture_output=True, text=True, check=False)
+        check = subprocess.run(
+            [resolve_command("xz") or "xz", "-t", path],
+            capture_output=True, text=True, check=False, creationflags=self._creationflags,
+        )
         if check.returncode != 0:
             raise DiskStreamError(check.stderr.strip() or "XZ-проверка образа не пройдена.")
         return size
 
     def _get_image_size_remote(self, remote_file: str) -> int:
         command = f"xz --robot --list {remote_shell_path(remote_file)}"
-        proc = subprocess.run(self._ssh_base() + [command], capture_output=True, text=True, check=False)
+        proc = subprocess.run(
+            self._ssh_base() + [command], capture_output=True, text=True, check=False,
+            creationflags=self._creationflags,
+        )
         if proc.returncode != 0:
             raise DiskStreamError(proc.stderr.strip() or "Не удалось получить размер удалённого XZ-образа.")
         for line in proc.stdout.splitlines():
@@ -281,7 +316,10 @@ class OperationWorker(QThread):
 
     def _test_remote_image(self, remote_file: str) -> None:
         command = f"xz -t {remote_shell_path(remote_file)}"
-        proc = subprocess.run(self._ssh_base() + [command], capture_output=True, text=True, check=False)
+        proc = subprocess.run(
+            self._ssh_base() + [command], capture_output=True, text=True, check=False,
+            creationflags=self._creationflags,
+        )
         if proc.returncode != 0:
             raise DiskStreamError(proc.stderr.strip() or "Удалённый XZ-образ не прошёл проверку целостности.")
 
@@ -313,7 +351,9 @@ class OperationWorker(QThread):
         # Только после всех локальных проверок открываем поток распаковки/SSH.
         if self.spec.storage_kind in {"local", "smb"}:
             p_xz = subprocess.Popen(
-                [resolve_command("xz") or "xz", "-d", "-c", source_path], stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0
+                [resolve_command("xz") or "xz", "-d", "-c", source_path],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0,
+                creationflags=self._creationflags,
             )
             source = p_xz.stdout
         else:
@@ -321,10 +361,13 @@ class OperationWorker(QThread):
             p_ssh = subprocess.Popen(
                 self._ssh_base() + [f"cat -- {remote_shell_path(remote_file)}"],
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0,
+                creationflags=self._creationflags,
             )
             assert p_ssh.stdout is not None
             p_xz = subprocess.Popen(
-                [resolve_command("xz") or "xz", "-d", "-c"], stdin=p_ssh.stdout, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0
+                [resolve_command("xz") or "xz", "-d", "-c"],
+                stdin=p_ssh.stdout, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0,
+                creationflags=self._creationflags,
             )
             p_ssh.stdout.close()
             source = p_xz.stdout
@@ -359,14 +402,18 @@ class OperationWorker(QThread):
             self._wait_process(p_ssh, "SSH-чтение")
         if self._cancel.is_set():
             raise DiskStreamError("Запись отменена. Целевой диск содержит частично записанный образ.")
-        subprocess.run([resolve_command("sync") or "sync"], check=False)
+        if os.name != "nt":
+            subprocess.run([resolve_command("sync") or "sync"], check=False)
+            self.log.emit("Запись завершена. Буферы сброшены командой sync.")
+        else:
+            self.log.emit("Запись завершена. DD закрыл устройство, буферы сброшены через FlushFileBuffers.")
         self.progress.emit(100)
-        self.log.emit("Запись завершена. Буферы сброшены командой sync.")
 
     def run(self) -> None:
         try:
             if not self.privileged.ready:
-                raise DiskStreamError(self.privileged.error or "Нет активной Polkit-аутентификации. Перезапроси права.")
+                auth_name = "UAC" if os.name == "nt" else "Polkit"
+                raise DiskStreamError(self.privileged.error or f"Нет активной {auth_name}-авторизации. Перезапроси права.")
             if self.spec.direction == "read":
                 self._read()
             elif self.spec.direction == "write":

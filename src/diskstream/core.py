@@ -26,6 +26,7 @@ class Partition:
     part_type: str = ""
     mountpoints: tuple[str, ...] = ()
     active_swap: bool = False
+    volume_path: str = ""
 
     @property
     def end_lba_exclusive(self) -> int:
@@ -51,6 +52,8 @@ class Disk:
     partitions: tuple[Partition, ...] = field(default_factory=tuple)
     mountpoints: tuple[str, ...] = ()
     active_swap_paths: tuple[str, ...] = ()
+    is_boot: bool = False
+    is_system: bool = False
 
     @property
     def sectors(self) -> int:
@@ -112,10 +115,8 @@ def resolve_command(command: str) -> str | None:
 
     if os.name == "nt":
         names = [f"{command}.exe"]
-        # Prefer the portable Chrysocome/RebootTools dd.exe. Keep the MSYS2
-        # uutils name as a fallback for developers who already have that build.
-        if command == "dd":
-            names.append("uu-dd.exe")
+        # Raw PhysicalDrive access requires the Chrysocome/RebootTools port.
+        # uutils dd.exe is not a compatible replacement for this device API.
     else:
         if system:
             return system
@@ -124,9 +125,8 @@ def resolve_command(command: str) -> str | None:
     roots: list[Path] = []
     compiled_info = globals().get("__compiled__")
     if compiled_info is not None:
-        # In Nuitka onefile, __file__ and sys.executable may refer to the
-        # temporary extraction directory. containing_dir is the directory
-        # beside the original executable (USB folder with vendor_tools/).
+        # Nuitka standalone/onefile: containing_dir is the directory beside
+        # the distributed executable, not the onefile extraction directory.
         containing_dir = getattr(compiled_info, "containing_dir", None)
         if containing_dir:
             roots.append(Path(containing_dir).absolute())
@@ -134,6 +134,13 @@ def resolve_command(command: str) -> str | None:
         if process_exe:
             roots.append(Path(process_exe).absolute().parent)
 
+    # In onefile mode sys.executable and __file__ may point into the temporary
+    # unpack directory. sys.argv[0] remains the original portable executable.
+    if sys.argv and sys.argv[0]:
+        try:
+            roots.append(Path(sys.argv[0]).absolute().parent)
+        except (OSError, TypeError, ValueError):
+            pass
     roots.append(Path(sys.executable).absolute().parent)
     try:
         roots.append(Path(__file__).resolve().parents[2])
@@ -150,12 +157,21 @@ def resolve_command(command: str) -> str | None:
                 seen.add(key)
                 if candidate.is_file():
                     return str(candidate)
+    if os.name == "nt" and command == "dd":
+        # Do not silently fall back to an arbitrary dd.exe from PATH. Windows
+        # raw-disk I/O requires the tested Chrysocome/RebootTools device API.
+        return None
     return system
 
 
 def require_commands(*commands: str) -> None:
     missing = [command for command in commands if not resolve_command(command)]
     if missing:
+        if os.name == "nt" and "dd" in missing:
+            raise DiskStreamError(
+                "Не найден совместимый Windows dd.exe. Положи Chrysocome/RebootTools "
+                "dd.exe (версия 0.6 beta 3) в vendor_tools рядом с DiskStream."
+            )
         raise DiskStreamError("Не найдены системные утилиты: " + ", ".join(missing))
 
 
@@ -430,7 +446,11 @@ def path_is_on_disk(path: str, disk: Disk) -> bool:
 def xz_uncompressed_size(path: str) -> int:
     require_commands("xz")
     proc = subprocess.run(
-        [resolve_command("xz") or "xz", "--robot", "--list", path], capture_output=True, text=True, check=False
+        [resolve_command("xz") or "xz", "--robot", "--list", path],
+        capture_output=True,
+        text=True,
+        check=False,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0,
     )
     if proc.returncode != 0:
         raise DiskStreamError(proc.stderr.strip() or "Не удалось прочитать заголовок XZ-образа.")
@@ -504,12 +524,42 @@ def validate_range(start_lba: int, end_lba_inclusive: int, disk: Disk) -> tuple[
     return start_lba, end_lba_inclusive - start_lba + 1
 
 
+def windows_write_target_block_reason(disk: Disk) -> str | None:
+    """Return a safety reason when a Windows disk must not be overwritten."""
+    if disk.is_boot or disk.is_system:
+        role = "загрузочным" if disk.is_boot else "системным"
+        return f"Запись на {role} диск Windows запрещена. Выбери отдельный целевой накопитель."
+
+    bus_type = disk.transport.strip().casefold()
+    dynamic_partition_types = {
+        "ldm",
+        "dynamic",
+        "logical disk manager",
+        "5808c8aa-7e8f-42e0-85d2-e1e90434cfb3",  # LDM metadata
+        "af9b60a0-1431-4f62-bc68-3311714a69ad",  # LDM data
+    }
+    is_dynamic_partition = any(
+        part.part_type.strip().strip("{}").casefold() in dynamic_partition_types
+        for part in disk.partitions
+    )
+    if bus_type in {"spaces", "storage spaces"} or is_dynamic_partition:
+        return (
+            "Запись на динамические диски LDM и виртуальные диски Storage Spaces пока не поддерживается. "
+            "Они могут использовать экстенты на нескольких физических накопителях; выбери обычный Basic-диск."
+        )
+    return None
+
+
 def check_write_target(disk: Disk, start_lba: int, image_bytes: int) -> None:
     if start_lba < 0:
         raise DiskStreamError("Начальный LBA не может быть отрицательным.")
     if disk.read_only:
         raise DiskStreamError(f"Диск {disk.path} помечен системой как read-only.")
-    if disk.has_mounted_partitions:
+    if os.name == "nt":
+        block_reason = windows_write_target_block_reason(disk)
+        if block_reason:
+            raise DiskStreamError(block_reason)
+    elif disk.has_mounted_partitions:
         mounts = ", ".join(disk.mounted_points)
         raise DiskStreamError(
             f"На целевом диске есть смонтированные файловые системы: {mounts}.\n"

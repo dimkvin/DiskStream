@@ -814,6 +814,7 @@ class SshTestWorker(QThread):
                 text=True,
                 timeout=14,
                 check=False,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             if proc.returncode == 0:
                 self.result.emit(True, "SSH подключение работает; каталог доступен для записи.")
@@ -892,11 +893,10 @@ class MainWindow(QMainWindow):
         self.privilege_timer.setInterval(250)
         self.privilege_timer.timeout.connect(self._update_privilege_status)
         if os.name == "nt":
-            self.privilege_status.setText("Windows backend дисковых операций пока не реализован.")
+            self.privilege_status.setText("UAC: подготовка доступа к физическим дискам…")
             self.privilege_status.setStyleSheet("color: #e0b35c; font-size: 11px; background: transparent; border: 0;")
             self.privilege_retry_button.setVisible(False)
-        else:
-            self.privilege_timer.start()
+        self.privilege_timer.start()
 
         # Start with storage open: choose the destination/source image first.
         self.storage_group = CollapsibleSection("Хранилище образов", expanded=True)
@@ -1009,6 +1009,7 @@ class MainWindow(QMainWindow):
         self.refresh_disks_btn.clicked.connect(self.refresh_disks)
         disk_row.addWidget(self.refresh_disks_btn)
         self.show_loop_checkbox = QCheckBox("Показывать loop-устройства")
+        self.show_loop_checkbox.setVisible(os.name != "nt")
         self.show_loop_checkbox.setToolTip(
             "Показывать /dev/loop* в списке. Linux создаёт такие устройства для Snap, "
             "контейнеров, образов и других системных задач; обычно они не нужны для "
@@ -1255,12 +1256,15 @@ class MainWindow(QMainWindow):
                 sectors = self.image_uncompressed_bytes // disk.logical_sector_size
                 if start < 0 or start + sectors > disk.sectors:
                     return "Образ не помещается в выбранном положении на целевом диске."
-                if disk.has_mounted_partitions:
+                if disk.has_mounted_partitions and os.name != "nt":
                     return "На целевом диске есть смонтированные разделы — сначала размонтируйте их."
                 if disk.active_swaps:
                     return "На целевом диске есть активный swap — сначала отключите его."
                 if disk.read_only:
                     return "Целевой диск доступен только для чтения."
+                if os.name == "nt" and (disk.is_boot or disk.is_system):
+                    role = "загрузочный" if disk.is_boot else "системный"
+                    return f"Запись на {role} диск Windows запрещена. Выбери отдельный накопитель."
         except DiskStreamError as exc:
             return str(exc)
         return None
@@ -1628,7 +1632,7 @@ class MainWindow(QMainWindow):
         if not share.startswith("//") or share.count("/") < 3 or any(ch.isspace() for ch in share):
             QMessageBox.warning(self, "SMB", "Адрес ресурса должен выглядеть как //server/share.")
             return
-        if not self.privileged_client.ready:
+        if os.name != "nt" and not self.privileged_client.ready:
             self.start_privileged_service()
             QMessageBox.information(self, "SMB", "Сначала подтверди графический запрос Polkit, затем нажми «Подключить» ещё раз.")
             return
@@ -1751,6 +1755,7 @@ class MainWindow(QMainWindow):
                     text=True,
                     timeout=7,
                     check=False,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 )
                 names = [Path(line.strip()).name for line in proc.stdout.splitlines() if line.strip()] if proc.returncode == 0 else []
             for name in names or []:
@@ -1786,6 +1791,7 @@ class MainWindow(QMainWindow):
                     text=True,
                     timeout=10,
                     check=False,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 )
                 if proc.returncode != 0:
                     raise DiskStreamError(proc.stderr.strip() or "Не удалось прочитать метаданные удалённого образа.")
@@ -1814,13 +1820,6 @@ class MainWindow(QMainWindow):
         self._refresh_section_statuses()
 
     def refresh_disks(self, *_):
-        if os.name == "nt":
-            self.disks = []
-            self.disk_combo.clear()
-            self.disk_combo.addItem("Windows backend ещё не реализован", "")
-            self.disk_map.set_disk(None)
-            self._refresh_section_statuses()
-            return
         current = self.disk_combo.currentData()
         try:
             self.disks = enumerate_disks(include_loop=self.show_loop_checkbox.isChecked())
@@ -1993,7 +1992,8 @@ class MainWindow(QMainWindow):
         try:
             self.privileged_client.start()
             self._privilege_prompt_started = True
-            self.privilege_status.setText("Ожидается подтверждение Polkit…")
+            auth_name = "UAC" if os.name == "nt" else "Polkit"
+            self.privilege_status.setText(f"Ожидается подтверждение {auth_name}…")
             self.privilege_status.setStyleSheet("color: #e0b35c; font-size: 11px; background: transparent; border: 0;")
             self.privilege_retry_button.setVisible(False)
         except Exception as exc:
@@ -2004,24 +2004,25 @@ class MainWindow(QMainWindow):
 
     def _update_privilege_status(self):
         state = self.privileged_client.state
+        auth_name = "UAC" if os.name == "nt" else "Polkit"
         if state == "ready":
-            self.privilege_status.setText("Polkit: доступ к дискам получен.")
+            self.privilege_status.setText(f"{auth_name}: доступ к дискам получен.")
             self.privilege_status.setStyleSheet("color: #72d49b; font-size: 11px; background: transparent; border: 0;")
             self.privilege_retry_button.setVisible(False)
             if not (self.active_worker and self.active_worker.isRunning()):
                 self.start_button.setEnabled(True)
         elif state == "failed":
-            self.privilege_status.setText(self.privileged_client.error or "Polkit: помощник остановлен.")
+            self.privilege_status.setText(self.privileged_client.error or f"{auth_name}: помощник остановлен.")
             self.privilege_status.setStyleSheet("color: #ff8e8e; font-size: 11px; background: transparent; border: 0;")
             self.privilege_retry_button.setVisible(True)
             self.start_button.setEnabled(False)
         elif state == "starting":
-            self.privilege_status.setText("Ожидается графическое подтверждение Polkit…")
+            self.privilege_status.setText(f"Ожидается графическое подтверждение {auth_name}…")
             self.privilege_status.setStyleSheet("color: #e0b35c; font-size: 11px; background: transparent; border: 0;")
             self.privilege_retry_button.setVisible(False)
             self.start_button.setEnabled(False)
         else:
-            self.privilege_status.setText("Polkit: помощник не запущен.")
+            self.privilege_status.setText(f"{auth_name}: помощник не запущен.")
             self.privilege_status.setStyleSheet("color: #e0b35c; font-size: 11px; background: transparent; border: 0;")
             self.privilege_retry_button.setVisible(True)
             self.start_button.setEnabled(False)
@@ -2032,9 +2033,11 @@ class MainWindow(QMainWindow):
         if not self._validate_before_start():
             return
         try:
-            require_commands("dd", "xz", "lsblk")
+            required_tools = ("dd", "xz") if os.name == "nt" else ("dd", "xz", "lsblk")
+            require_commands(*required_tools)
             if not self.privileged_client.ready:
-                raise DiskStreamError(self.privileged_client.error or "Ожидается Polkit-аутентификация. Запроси права повторно.")
+                auth_name = "UAC" if os.name == "nt" else "Polkit"
+                raise DiskStreamError(self.privileged_client.error or f"Ожидается {auth_name}-аутентификация. Запроси права повторно.")
             disk = self.current_disk()
             if not disk:
                 raise DiskStreamError("Не выбран физический диск.")
@@ -2068,7 +2071,7 @@ class MainWindow(QMainWindow):
                         )
                     clone_gpt = True
                 filename = validate_filename(self.output_name.text())
-                if kind in {"local", "smb"}:
+                if kind in {"local", "smb"} and os.name != "nt":
                     require_commands("findmnt")
                 if kind in {"local", "smb"} and path_is_on_disk(directory, disk):
                     raise DiskStreamError(
@@ -2096,6 +2099,7 @@ class MainWindow(QMainWindow):
                     remote_check = subprocess.run(
                         [resolve_command("ssh") or "ssh", "-p", str(port), "-o", "BatchMode=yes", target, command],
                         capture_output=True, text=True, timeout=8, check=False,
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                     )
                     if remote_check.returncode == 0:
                         answer = QMessageBox.question(
@@ -2161,7 +2165,7 @@ class MainWindow(QMainWindow):
                 end = start + sectors - 1
                 if end >= disk.sectors:
                     raise DiskStreamError(f"Образ не помещается на диск. Последний требуемый LBA: {end}; последний доступный: {disk.sectors - 1}.")
-                if disk.has_mounted_partitions:
+                if disk.has_mounted_partitions and os.name != "nt":
                     raise DiskStreamError(
                         "На целевом диске есть смонтированные разделы:\n"
                         + "\n".join(disk.mounted_points)
@@ -2175,6 +2179,11 @@ class MainWindow(QMainWindow):
                     )
                 if disk.read_only:
                     raise DiskStreamError("Целевой диск доступен только для чтения.")
+                if os.name == "nt" and (disk.is_boot or disk.is_system):
+                    role = "загрузочный" if disk.is_boot else "системный"
+                    raise DiskStreamError(
+                        f"Запись на {role} диск Windows запрещена. Выбери отдельный накопитель."
+                    )
                 answer = QMessageBox.warning(
                     self,
                     "Подтверждение записи на физический диск",
@@ -2187,6 +2196,8 @@ class MainWindow(QMainWindow):
                     f"Распакованный размер: {format_bytes(self.image_uncompressed_bytes)}\n"
                     f"Диапазон: LBA {start}–{end}\n"
                     + ("Резервная GPT будет перенесена в конец целевого диска.\n" if clone_gpt else "")
+                    + ("Windows временно заблокирует и размонтирует тома этого диска на время записи. "
+                       "Если том занят открытыми файлами, операция будет отменена.\n" if os.name == "nt" and disk.has_mounted_partitions else "")
                     + "\nСодержимое целевого диапазона будет безвозвратно заменено. "
                     "При LBA 0 могут быть перезаписаны MBR и первичная GPT. "
                     "Уже существующие разделы целевого диска не сохраняются в пересекающейся области.\n\n"
@@ -2351,8 +2362,7 @@ def main() -> int:
     QTimer.singleShot(0, window.fit_initial_geometry)
     # Запрашиваем root-сервис уже после показа окна. GUI остаётся обычным
     # пользовательским процессом — повышенные права получает только DD helper.
-    if os.name != "nt":
-        QTimer.singleShot(350, window.start_privileged_service)
+    QTimer.singleShot(350, window.start_privileged_service)
     return app.exec()
 
 
