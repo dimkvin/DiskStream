@@ -236,6 +236,10 @@ def _active_swap_backing() -> dict[str, set[str]]:
 
 
 def enumerate_disks(*, include_loop: bool = False) -> list[Disk]:
+    if os.name == "nt":
+        from .windows_devices import enumerate_windows_disks
+
+        return enumerate_windows_disks()
     require_commands("lsblk")
     columns = (
         "NAME,PATH,SIZE,TYPE,MODEL,PTTYPE,LOG-SEC,PHY-SEC,START,"
@@ -407,6 +411,10 @@ def validate_disk_snapshot(disk: Disk) -> None:
 
 def path_backing_disks(path: str) -> set[str]:
     """Best-effort find the physical block disks backing a filesystem path."""
+    if os.name == "nt":
+        from .windows_devices import disks_backing_path, enumerate_windows_disks
+
+        return disks_backing_path(path, enumerate_windows_disks())
     if not _which("findmnt") or not _which("lsblk"):
         return set()
     mount = subprocess.run(
@@ -439,6 +447,11 @@ def path_backing_disks(path: str) -> set[str]:
 
 
 def path_is_on_disk(path: str, disk: Disk) -> bool:
+    if os.name == "nt":
+        from .windows_devices import disks_backing_path
+
+        backing = disks_backing_path(path, [disk])
+        return disk.path.casefold() in {item.casefold() for item in backing}
     backing = path_backing_disks(path)
     return os.path.realpath(disk.path) in backing
 
