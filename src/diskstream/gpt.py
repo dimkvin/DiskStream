@@ -57,13 +57,27 @@ def _pread_exact(fd: int, size: int, offset: int) -> bytes:
     chunks: list[bytes] = []
     remaining = size
     position = offset
-    while remaining:
-        chunk = os.pread(fd, remaining, position)
-        if not chunk:
-            raise DiskStreamError("Не удалось полностью прочитать структуры GPT.")
-        chunks.append(chunk)
-        position += len(chunk)
-        remaining -= len(chunk)
+    pread = getattr(os, "pread", None)
+    if callable(pread):
+        while remaining:
+            chunk = pread(fd, remaining, position)
+            if not chunk:
+                raise DiskStreamError("Не удалось полностью прочитать структуры GPT.")
+            chunks.append(chunk)
+            position += len(chunk)
+            remaining -= len(chunk)
+    else:
+        original_position = os.lseek(fd, 0, os.SEEK_CUR)
+        try:
+            os.lseek(fd, offset, os.SEEK_SET)
+            while remaining:
+                chunk = os.read(fd, remaining)
+                if not chunk:
+                    raise DiskStreamError("Не удалось полностью прочитать структуры GPT.")
+                chunks.append(chunk)
+                remaining -= len(chunk)
+        finally:
+            os.lseek(fd, original_position, os.SEEK_SET)
     return b"".join(chunks)
 
 
@@ -268,12 +282,26 @@ def _read_stream_exact(source: BinaryIO, size: int) -> bytes:
 
 def _pwrite_all(fd: int, data: bytes, offset: int) -> None:
     view = memoryview(data)
-    while view:
-        written = os.pwrite(fd, view, offset)
-        if written <= 0:
-            raise DiskStreamError("Не удалось полностью записать структуры GPT.")
-        offset += written
-        view = view[written:]
+    pwrite = getattr(os, "pwrite", None)
+    if callable(pwrite):
+        while view:
+            written = pwrite(fd, view, offset)
+            if written <= 0:
+                raise DiskStreamError("Не удалось полностью записать структуры GPT.")
+            offset += written
+            view = view[written:]
+        return
+
+    original_position = os.lseek(fd, 0, os.SEEK_CUR)
+    try:
+        os.lseek(fd, offset, os.SEEK_SET)
+        while view:
+            written = os.write(fd, view)
+            if written <= 0:
+                raise DiskStreamError("Не удалось полностью записать структуры GPT.")
+            view = view[written:]
+    finally:
+        os.lseek(fd, original_position, os.SEEK_SET)
 
 
 def relocate_gpt_fd(fd: int, sector_size: int, target_sectors: int, image_sectors: int) -> bool:

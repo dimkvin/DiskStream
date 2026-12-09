@@ -148,3 +148,22 @@ def test_read_gpt_rejects_primary_entry_array_after_first_usable_lba():
         stream.flush()
         with pytest.raises(Exception, match="пересекается"):
             read_gpt_fd(stream.fileno(), SECTOR, SECTORS)
+
+
+def test_gpt_io_falls_back_to_seek_read_write_without_pread_pwrite(monkeypatch):
+    import diskstream.gpt as gpt
+
+    monkeypatch.setattr(gpt.os, "pread", None, raising=False)
+    monkeypatch.setattr(gpt.os, "pwrite", None, raising=False)
+    with tempfile.TemporaryFile() as stream:
+        stream.write(b"abcdefgh")
+        stream.flush()
+        os.lseek(stream.fileno(), 5, os.SEEK_SET)
+
+        assert gpt._pread_exact(stream.fileno(), 3, 2) == b"cde"
+        # The fallback preserves the caller's current file position.
+        assert os.lseek(stream.fileno(), 0, os.SEEK_CUR) == 5
+        gpt._pwrite_all(stream.fileno(), b"XY", 1)
+        assert os.lseek(stream.fileno(), 0, os.SEEK_CUR) == 5
+        os.lseek(stream.fileno(), 0, os.SEEK_SET)
+        assert os.read(stream.fileno(), 8) == b"aXYdefgh"

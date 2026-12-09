@@ -51,14 +51,24 @@ class PrivilegedClient:
         self._state = "stopped"
         self._error = ""
         self._stderr_thread: threading.Thread | None = None
+        self._windows_session = None
+        self._windows_smb_share = ""
+        if os.name == "nt":
+            from .windows_privileged import WindowsPrivilegedSession
+
+            self._windows_session = WindowsPrivilegedSession()
 
     @property
     def ready(self) -> bool:
+        if self._windows_session is not None:
+            return self._windows_session.ready
         with self._state_lock:
             return self._ready and self.process is not None and self.process.poll() is None
 
     @property
     def state(self) -> str:
+        if self._windows_session is not None:
+            return self._windows_session.state
         with self._state_lock:
             if self._ready and self.process is not None and self.process.poll() is None:
                 return "ready"
@@ -66,6 +76,8 @@ class PrivilegedClient:
 
     @property
     def error(self) -> str:
+        if self._windows_session is not None:
+            return self._windows_session.error
         with self._state_lock:
             return self._error
 
@@ -106,6 +118,9 @@ class PrivilegedClient:
 
     def start(self) -> None:
         if self.ready or self.state == "starting":
+            return
+        if self._windows_session is not None:
+            self._windows_session.start()
             return
         pkexec = shutil.which("pkexec")
         if not pkexec:
@@ -238,6 +253,9 @@ class PrivilegedClient:
         cancel_event: threading.Event,
         progress: Callable[[int], None],
     ) -> None:
+        if self._windows_session is not None:
+            self._windows_session.read_stream(request, sink, byte_count, cancel_event, progress)
+            return
         if byte_count <= 0:
             raise DiskStreamError("Размер диапазона чтения должен быть больше нуля.")
         with self._operation_lock:
@@ -283,6 +301,9 @@ class PrivilegedClient:
         cancel_event: threading.Event,
         progress: Callable[[int], None],
     ) -> None:
+        if self._windows_session is not None:
+            self._windows_session.write_stream(request, source, byte_count, cancel_event, progress)
+            return
         if byte_count <= 0:
             raise DiskStreamError("Размер образа должен быть больше нуля.")
         with self._operation_lock:
@@ -317,7 +338,9 @@ class PrivilegedClient:
 
 
     def run_helper_command(self, request: dict, expected_event: str, *, timeout: float = 45.0) -> dict:
-        """Send a small non-streaming command to the restricted root helper."""
+        """Send a small non-streaming command to the restricted disk helper."""
+        if self._windows_session is not None:
+            return self._windows_session.run_helper_command(request, expected_event, timeout=timeout)
         with self._operation_lock:
             if not self.ready:
                 raise DiskStreamError(self.error or "Привилегированный помощник не авторизован.")
@@ -346,6 +369,11 @@ class PrivilegedClient:
         )
 
     def mount_smb(self, share: str, username: str, password: str, domain: str = "") -> str:
+        if self._windows_session is not None:
+            from .windows_smb import connect_smb
+
+            self._windows_smb_share = connect_smb(share, username, password, domain)
+            return self._windows_smb_share
         event = self.run_helper_command(
             {
                 "action": "mount_smb",
@@ -360,11 +388,21 @@ class PrivilegedClient:
         return str(event.get("mountpoint") or "")
 
     def unmount_smb(self) -> None:
+        if self._windows_session is not None:
+            if self._windows_smb_share:
+                from .windows_smb import disconnect_smb
+
+                disconnect_smb(self._windows_smb_share)
+                self._windows_smb_share = ""
+            return
         if not self.ready:
             return
         self.run_helper_command({"action": "unmount_smb"}, "smb_unmounted", timeout=20.0)
 
     def abort(self) -> None:
+        if self._windows_session is not None:
+            self._windows_session.abort()
+            return
         process = self.process
         if process is None:
             return
@@ -383,6 +421,16 @@ class PrivilegedClient:
             self._error = "Привилегированный помощник остановлен. Нажми «Повторить запрос прав» для продолжения работы."
 
     def close(self) -> None:
+        if self._windows_session is not None:
+            try:
+                self.unmount_smb()
+            except DiskStreamError:
+                # Closing the GUI must not force-disconnect a share still in use.
+                # The WNet session will be released by Windows at logoff.
+                pass
+            finally:
+                self._windows_session.close()
+            return
         process = self.process
         if process is None:
             return

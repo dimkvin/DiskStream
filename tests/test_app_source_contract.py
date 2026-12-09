@@ -4,7 +4,8 @@ import ast
 from pathlib import Path
 
 
-APP_PATH = Path(__file__).resolve().parents[1] / "src" / "diskstream" / "app.py"
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+APP_PATH = PROJECT_ROOT / "src" / "diskstream" / "app.py"
 SOURCE = APP_PATH.read_text(encoding="utf-8")
 TREE = ast.parse(SOURCE)
 MAIN_WINDOW = next(
@@ -232,7 +233,7 @@ def test_submodule_url_does_not_embed_credentials():
 
 def test_gui_preflight_does_not_require_blockdev_executable():
     start = ast.get_source_segment(SOURCE, METHODS["start_operation"]) or ""
-    assert 'require_commands("dd", "xz", "lsblk")' in start
+    assert 'required_tools = ("dd", "xz") if os.name == "nt" else ("dd", "xz", "lsblk")' in start
     assert "blockdev" not in start
 
 
@@ -244,3 +245,87 @@ def test_gpt_checkbox_describes_automatic_range_extension_and_backup_relocation(
     assert "setWhatsThis(" in SOURCE
     assert "переносится к последнему сектору целевого диска" in SOURCE
     assert 'clone_gpt=clone_gpt' in SOURCE
+
+
+def test_windows_startup_uses_uac_instead_of_disabled_backend_placeholder():
+    main_window = next(
+        node for node in TREE.body
+        if isinstance(node, ast.ClassDef) and node.name == "MainWindow"
+    )
+    constructor = next(
+        node for node in main_window.body
+        if isinstance(node, ast.FunctionDef) and node.name == "__init__"
+    )
+    constructor_source = ast.get_source_segment(SOURCE, constructor) or ""
+    assert '"UAC: подготовка доступа к физическим дискам…"' in constructor_source
+    assert "self.privilege_timer.start()" in constructor_source
+    assert "Windows backend дисковых операций пока не реализован" not in constructor_source
+
+
+def test_windows_disk_refresh_uses_cross_platform_enumerator():
+    refresh = ast.get_source_segment(SOURCE, METHODS["refresh_disks"]) or ""
+    assert "enumerate_disks(include_loop=self.show_loop_checkbox.isChecked())" in refresh
+    assert "Windows backend ещё не реализован" not in refresh
+
+
+def test_windows_subprocesses_are_started_without_console_windows():
+    assert 'creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)' in SOURCE
+
+
+
+def test_onefile_vendor_tools_are_resolved_next_to_the_original_executable():
+    resolver = ast.get_source_segment(SOURCE, METHODS["resolve_command"]) if "resolve_command" in METHODS else None
+    if resolver is None:
+        core_source = (PROJECT_ROOT / "src/diskstream/core.py").read_text(encoding="utf-8")
+        core_tree = ast.parse(core_source)
+        resolver_node = next(
+            node for node in core_tree.body
+            if isinstance(node, ast.FunctionDef) and node.name == "resolve_command"
+        )
+        resolver = ast.get_source_segment(core_source, resolver_node) or ""
+    assert "Path(sys.argv[0]).absolute().parent" in resolver
+    assert 'root / "vendor_tools" / name' in resolver
+    assert "containing_dir" in resolver
+
+
+def test_xz_metadata_probe_suppresses_windows_console_windows():
+    core_source = (PROJECT_ROOT / "src/diskstream/core.py").read_text(encoding="utf-8")
+    core_tree = ast.parse(core_source)
+    size_node = next(
+        node for node in core_tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "xz_uncompressed_size"
+    )
+    size_source = ast.get_source_segment(core_source, size_node) or ""
+    assert 'getattr(subprocess, "CREATE_NO_WINDOW", 0)' in size_source
+
+
+
+def test_windows_helper_supports_onefile_executable_fallback():
+    helper_source = (PROJECT_ROOT / "src/diskstream/windows_privileged.py").read_text(encoding="utf-8")
+    helper_tree = ast.parse(helper_source)
+    session_class = next(
+        node for node in helper_tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "WindowsPrivilegedSession"
+    )
+    helper_target = next(
+        node for node in session_class.body
+        if isinstance(node, ast.FunctionDef) and node.name == "_helper_target"
+    )
+    method_source = ast.get_source_segment(helper_source, helper_target) or ""
+    assert 'Path(sys.argv[0]).suffix.casefold() == ".exe"' in method_source
+    assert '"--diskstream-windows-helper"' in method_source
+
+
+def test_windows_operation_subprocesses_do_not_show_console_windows():
+    worker_source = (PROJECT_ROOT / "src/diskstream/worker.py").read_text(encoding="utf-8")
+    assert 'self._creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0' in worker_source
+    assert "creationflags=self._creationflags" in worker_source
+
+
+def test_worker_does_not_kill_long_running_xz_after_ten_seconds():
+    worker_source = (Path(__file__).resolve().parents[1] / "src" / "diskstream" / "worker.py").read_text(encoding="utf-8")
+    wait_body = worker_source.split("    def _wait_process(", 1)[1].split("    def _read_to_local(", 1)[0]
+    assert "process.wait(timeout=0.25)" in wait_body
+    assert "if not self._cancel.is_set():" in wait_body
+    assert "process.kill()" in wait_body
+    assert "process.wait(timeout=10)" not in wait_body
