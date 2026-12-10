@@ -44,6 +44,8 @@ python_flags = ["-m"]
 plugins = ["pyside6"]
 # Для первых сборок быстрее линковка; при выпуске можно включить LTO.
 lto = "no"
+# Embed Windows DD/XZ binaries in the Nuitka onefile runtime instead of a sidecar folder.
+onefile_binary_dirs = { "vendor_tools" = "DiskStreamTools" }
 qt_translations = ["qtbase_ru"]
 
 [tool.pyencase.installer]
