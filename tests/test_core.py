@@ -278,6 +278,38 @@ def test_validate_disk_snapshot_rejects_changed_ioctl_geometry(monkeypatch):
         core.validate_disk_snapshot(disk)
 
 
+def test_read_block_device_geometry_uses_windows_storage_api(monkeypatch):
+    from types import SimpleNamespace
+    from diskstream import windows_devices
+
+    disk = Disk(
+        path=r"\\.\PhysicalDrive2", name="PhysicalDrive2", size_bytes=4096,
+        logical_sector_size=512, physical_sector_size=4096,
+    )
+    monkeypatch.setattr(core, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(windows_devices, "enumerate_windows_disks", lambda: [disk])
+
+    assert core._read_block_device_geometry(disk.path) == (4096, 512)
+
+
+def test_read_block_device_geometry_detects_a_changed_windows_disk(monkeypatch):
+    from types import SimpleNamespace
+    from diskstream import windows_devices
+
+    disk = Disk(
+        path=r"\\.\PhysicalDrive2", name="PhysicalDrive2", size_bytes=4096,
+        logical_sector_size=512, physical_sector_size=4096,
+    )
+    changed = Disk(
+        path=r"\\.\PhysicalDrive2", name="PhysicalDrive2", size_bytes=8192,
+        logical_sector_size=512, physical_sector_size=4096,
+    )
+    monkeypatch.setattr(core, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(windows_devices, "enumerate_windows_disks", lambda: [changed])
+
+    assert core._read_block_device_geometry(disk.path) == (8192, 512)
+
+
 def test_resolve_command_uses_nuitka_onefile_containing_dir(monkeypatch, tmp_path):
     import shutil
     from types import SimpleNamespace

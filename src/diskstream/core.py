@@ -125,8 +125,10 @@ def resolve_command(command: str) -> str | None:
     roots: list[Path] = []
     compiled_info = globals().get("__compiled__")
     if compiled_info is not None:
-        # Nuitka standalone/onefile: containing_dir is the directory beside
-        # the distributed executable, not the onefile extraction directory.
+        # Nuitka onefile extracts embedded CLI tools below python_runtime_dir.
+        runtime_dir = getattr(compiled_info, "python_runtime_dir", None)
+        if runtime_dir:
+            roots.append(Path(runtime_dir).absolute())
         containing_dir = getattr(compiled_info, "containing_dir", None)
         if containing_dir:
             roots.append(Path(containing_dir).absolute())
@@ -150,7 +152,7 @@ def resolve_command(command: str) -> str | None:
     seen: set[str] = set()
     for root in roots:
         for name in names:
-            for candidate in (root / name, root / "vendor_tools" / name):
+            for candidate in (root / name, root / "DiskStreamTools" / name, root / "vendor_tools" / name):
                 key = str(candidate).casefold() if os.name == "nt" else str(candidate)
                 if key in seen:
                     continue
@@ -362,13 +364,21 @@ def verify_device_identity(selected: Disk, current: Disk) -> None:
 
 
 def _read_block_device_geometry(path: str) -> tuple[int, int]:
-    """Read block-device size and logical sector size through Linux ioctls.
+    """Read current device size and logical sector size immediately before I/O."""
+    if os.name == "nt":
+        # The elevated Windows helper uses the same Storage API as the initial scan.
+        from .windows_devices import enumerate_windows_disks
 
-    This is the same kernel interface used by `blockdev --getsize64/--getss`,
-    but does not depend on the blockdev executable being present in PATH.
-    """
+        current = next(
+            (item for item in enumerate_windows_disks() if item.path.casefold() == path.casefold()),
+            None,
+        )
+        if current is None:
+            raise DiskStreamError(f"Физический диск {path} больше не обнаружен.")
+        return current.size_bytes, current.logical_sector_size
+
     if not sys.platform.startswith("linux"):
-        raise DiskStreamError("Повторная проверка геометрии блочного устройства поддерживается только в Linux.")
+        raise DiskStreamError("Повторная проверка геометрии поддерживается только в Linux и Windows.")
 
     import fcntl
 
