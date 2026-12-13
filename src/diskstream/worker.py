@@ -44,6 +44,7 @@ class OperationSpec:
     disk_serial: str = ""
     disk_wwn: str = ""
     clone_gpt: bool = False
+    xz_command: str = ""
 
 
 class OperationWorker(QThread):
@@ -54,6 +55,7 @@ class OperationWorker(QThread):
         super().__init__(parent)
         self.spec = spec
         self.privileged = privileged
+        self._xz_command = spec.xz_command or resolve_command("xz") or "xz"
         self._cancel = threading.Event()
         self._proc_lock = threading.Lock()
         self._processes: list[subprocess.Popen] = []
@@ -160,7 +162,7 @@ class OperationWorker(QThread):
     def _read_to_local(self, final_path: Path, temp_path: Path, byte_count: int) -> None:
         with open(temp_path, "wb") as output:
             p_xz = subprocess.Popen(
-                [resolve_command("xz") or "xz", f"-{self.spec.compression_level}", "-T0", "-c"],
+                [self._xz_command, f"-{self.spec.compression_level}", "-T0", "-c"],
                 stdin=subprocess.PIPE,
                 stdout=output,
                 stderr=subprocess.PIPE,
@@ -190,7 +192,7 @@ class OperationWorker(QThread):
         if self._cancel.is_set():
             raise DiskStreamError("Чтение отменено. Частичный файл удалён.")
         test = subprocess.run(
-            [resolve_command("xz") or "xz", "-t", str(temp_path)],
+            [self._xz_command, "-t", str(temp_path)],
             capture_output=True, text=True, check=False, creationflags=self._creationflags,
         )
         if test.returncode != 0:
@@ -206,7 +208,7 @@ class OperationWorker(QThread):
         )
         assert p_ssh.stdin is not None
         p_xz = subprocess.Popen(
-            [resolve_command("xz") or "xz", f"-{self.spec.compression_level}", "-T0", "-c"],
+            [self._xz_command, f"-{self.spec.compression_level}", "-T0", "-c"],
             stdin=subprocess.PIPE,
             stdout=p_ssh.stdin,
             stderr=subprocess.PIPE,
@@ -286,9 +288,9 @@ class OperationWorker(QThread):
         self.log.emit("Образ создан и поток XZ завершился без ошибок.")
 
     def _get_image_size_local(self, path: str) -> int:
-        size = xz_uncompressed_size(path)
+        size = xz_uncompressed_size(path, xz_command=self._xz_command)
         check = subprocess.run(
-            [resolve_command("xz") or "xz", "-t", path],
+            [self._xz_command, "-t", path],
             capture_output=True, text=True, check=False, creationflags=self._creationflags,
         )
         if check.returncode != 0:
@@ -351,7 +353,7 @@ class OperationWorker(QThread):
         # Только после всех локальных проверок открываем поток распаковки/SSH.
         if self.spec.storage_kind in {"local", "smb"}:
             p_xz = subprocess.Popen(
-                [resolve_command("xz") or "xz", "-d", "-c", source_path],
+                [self._xz_command, "-d", "-c", source_path],
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0,
                 creationflags=self._creationflags,
             )
@@ -365,7 +367,7 @@ class OperationWorker(QThread):
             )
             assert p_ssh.stdout is not None
             p_xz = subprocess.Popen(
-                [resolve_command("xz") or "xz", "-d", "-c"],
+                [self._xz_command, "-d", "-c"],
                 stdin=p_ssh.stdout, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0,
                 creationflags=self._creationflags,
             )

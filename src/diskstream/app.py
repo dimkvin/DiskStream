@@ -11,6 +11,8 @@ from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QComboBox,
+    QDialog,
+    QDialogButtonBox,
     QFileDialog,
     QFrame,
     QGridLayout,
@@ -23,6 +25,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
+    QScrollArea,
     QSizeGrip,
     QSizePolicy,
     QSpinBox,
@@ -50,6 +53,7 @@ from .core import (
 )
 from .worker import OperationSpec, OperationWorker
 from .privileged import PrivilegedClient
+from .settings import Settings, settings_path
 
 
 from . import __display_name__
@@ -57,10 +61,8 @@ from . import __display_name__
 APP_TITLE = __display_name__
 
 
-class CollapsibleSection(QFrame):
-    """Primary full-width accordion section with a visible validation state."""
-
-    expandedChanged = Signal(object, bool)
+class FormSection(QFrame):
+    """Always-visible form with a heading and validation state."""
 
     STATUS_COLORS = {
         "neutral": "#aeb9c5",
@@ -68,76 +70,36 @@ class CollapsibleSection(QFrame):
         "invalid": "#ff777f",
     }
 
-    def __init__(self, title: str, *, expanded: bool = False, parent=None):
+    def __init__(self, title: str, parent=None):
         super().__init__(parent)
         self.setObjectName("primarySection")
         self.setFrameShape(QFrame.Shape.StyledPanel)
         self.setFrameShadow(QFrame.Shadow.Plain)
-        self.title = title
-        self.status = "neutral"
-
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(8, 6, 8, 8)
+        layout.setContentsMargins(12, 8, 12, 10)
         layout.setSpacing(4)
 
-        self.header = QToolButton()
-        self.header.setText(title)
-        self.header.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.header.setCheckable(True)
-        self.header.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.header.setMinimumHeight(54)
-        self.header.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.header.setStyleSheet(
-            "QToolButton { background: transparent; border: 0; padding: 8px 12px; "
-            "font-size: 17px; font-weight: 700; text-align: left; }"
-            "QToolButton:hover { background: #253443; border-radius: 6px; }"
-        )
-        self.header.clicked.connect(self._header_clicked)
+        self.header = QLabel(title)
         layout.addWidget(self.header)
 
         self.content = QWidget()
         self.content.setObjectName("sectionContent")
         self.content.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self.content_layout = QVBoxLayout(self.content)
-        self.content_layout.setContentsMargins(10, 4, 10, 8)
-        self.content_layout.setSpacing(6)
+        self.content_layout.setContentsMargins(0, 4, 0, 0)
+        self.content_layout.setSpacing(8)
         layout.addWidget(self.content)
 
         self.set_status("neutral")
-        self.set_expanded(expanded, notify=False)
-
-    @property
-    def expanded(self) -> bool:
-        return self.header.isChecked()
-
-    def _header_clicked(self, checked: bool) -> None:
-        # The accordion always has one active section. Clicking its open header
-        # must not leave the whole work area collapsed.
-        if not checked:
-            self.header.setChecked(True)
-            return
-        self.set_expanded(True, notify=False)
-        self.expandedChanged.emit(self, True)
-
-    def set_expanded(self, expanded: bool, *, notify: bool = True) -> None:
-        expanded = bool(expanded)
-        self.header.setChecked(expanded)
-        self.header.setArrowType(
-            Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow
-        )
-        self.content.setVisible(expanded)
-        self.updateGeometry()
-        if notify:
-            self.expandedChanged.emit(self, expanded)
 
     def set_status(self, status: str) -> None:
-        self.status = status if status in self.STATUS_COLORS else "neutral"
-        color = self.STATUS_COLORS[self.status]
+        status = status if status in self.STATUS_COLORS else "neutral"
+        color = self.STATUS_COLORS[status]
         border = {
             "neutral": "#596879",
             "valid": "#3d9464",
             "invalid": "#b94b55",
-        }[self.status]
+        }[status]
         self.setStyleSheet(
             "QFrame#primarySection {"
             f"border: 1px solid {border};"
@@ -145,11 +107,8 @@ class CollapsibleSection(QFrame):
             "}"
         )
         self.header.setStyleSheet(
-            "QToolButton {"
-            f"color: {color};"
-            "background: transparent; border: 0; padding: 8px 12px;"
-            "font-size: 17px; font-weight: 700; text-align: left;"
-            "} QToolButton:hover { background: #253443; border-radius: 6px; }"
+            f"color: {color}; background: transparent; border: 0; "
+            "padding: 3px 0; font-size: 17px; font-weight: 700;"
         )
 
 
@@ -213,6 +172,19 @@ class FramelessTitleBar(QWidget):
         self.windows_ssh_notice.setVisible(False)
         info_layout.addWidget(self.windows_ssh_notice)
         layout.addWidget(self.info_panel, 1)
+
+        self.settings_button = QToolButton()
+        self.settings_button.setText("⚙")
+        self.settings_button.setToolTip("Настройки")
+        self.settings_button.setAccessibleName("Настройки DiskStream")
+        self.settings_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.settings_button.setFixedSize(40, 40)
+        self.settings_button.setStyleSheet(
+            "QToolButton { font-size: 23px; border: 1px solid #53687c; border-radius: 7px; "
+            "background: #253443; text-align: center; }"
+            "QToolButton:hover { background: #35495c; }"
+        )
+        layout.addWidget(self.settings_button)
 
         self.close_button = QToolButton()
         self.close_button.setText("×")
@@ -281,7 +253,8 @@ class DiskMapWidget(QWidget):
         self._drag_anchor = 0
         self._drag_start = 0
         self._drag_end = 1
-        self.setMinimumHeight(330)
+        self.setMinimumHeight(250)
+        self.setMaximumHeight(294)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setMouseTracking(True)
         self.setToolTip("Карта разделов — визуальная подсказка. Данные читаются и записываются только по выбранному диапазону LBA.")
@@ -332,9 +305,8 @@ class DiskMapWidget(QWidget):
         self.update()
 
     def _bar_rect(self):
-        # Keep a generous, stable map area. The legend has its own reserved rows
-        # below; form controls live outside this widget and cannot steal its height.
-        height = max(118, min(200, int(self.height() * 0.43)))
+        # Keep space for the heading, handles and all three legend rows.
+        height = max(64, self.height() - 186)
         return QRect(26, 84, max(1, self.width() - 52), height)
 
     def _visual_segments(self):
@@ -872,17 +844,24 @@ class MainWindow(QMainWindow):
         self._updating_range = False
         self._validation_attempted = {"storage": False, "operation": False}
         self._storage_conflict_error: str | None = None
+        self.settings_file = settings_path()
+        settings_error = ""
+        try:
+            self.settings = Settings.load(self.settings_file)
+        except (OSError, ValueError) as exc:
+            self.settings = Settings()
+            settings_error = str(exc)
 
         central = QWidget()
         self.setCentralWidget(central)
         self.size_grip = QSizeGrip(central)
         self.size_grip.setFixedSize(16, 16)
         root = QVBoxLayout(central)
-        self.root_layout = root
-        root.setContentsMargins(10, 6, 10, 10)
-        root.setSpacing(6)
+        root.setContentsMargins(14, 8, 14, 12)
+        root.setSpacing(8)
 
         self.title_bar = FramelessTitleBar(self)
+        self.title_bar.settings_button.clicked.connect(self._open_settings)
         root.addWidget(self.title_bar)
         self.privilege_status = self.title_bar.privilege_status
         self.privilege_retry_button = self.title_bar.privilege_retry_button
@@ -898,13 +877,21 @@ class MainWindow(QMainWindow):
             self.privilege_retry_button.setVisible(False)
         self.privilege_timer.start()
 
-        # Start with storage open: choose the destination/source image first.
-        self.storage_group = CollapsibleSection("Хранилище образов", expanded=True)
-        self.operation_group = CollapsibleSection("Операция", expanded=False)
-        # Exactly one section is open at all times. Storage is the natural first step.
-        self.storage_group.expandedChanged.connect(self._section_expanded)
-        self.operation_group.expandedChanged.connect(self._section_expanded)
-        root.addWidget(self.storage_group)
+        self.forms_scroll = QScrollArea()
+        self.forms_scroll.setObjectName("formsScroll")
+        self.forms_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.forms_scroll.setWidgetResizable(True)
+        self.forms_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        forms = QWidget()
+        forms_layout = QVBoxLayout(forms)
+        forms_layout.setContentsMargins(0, 0, 6, 0)
+        forms_layout.setSpacing(10)
+        self.forms_scroll.setWidget(forms)
+        root.addWidget(self.forms_scroll, 1)
+
+        self.storage_group = FormSection("Хранилище образов")
+        self.operation_group = FormSection("Операция")
+        forms_layout.addWidget(self.storage_group)
 
         storage_layout = self.storage_group.content_layout
         storage_layout.setSpacing(4)
@@ -976,14 +963,13 @@ class MainWindow(QMainWindow):
         self.image_selection_stack.addWidget(write_image_page)
         storage_layout.addLayout(image_row)
 
-        root.addWidget(self.operation_group)
-        self.section_spacer = QWidget()
-        self.section_spacer.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
-        root.addWidget(self.section_spacer)
+        forms_layout.addWidget(self.operation_group)
+        forms_layout.addStretch(1)
         operation_layout = self.operation_group.content_layout
         mode_row = QHBoxLayout()
         self.read_button = QPushButton("ЧТЕНИЕ")
         self.write_button = QPushButton("ЗАПИСЬ")
+        self.write_button.setObjectName("writeMode")
         for button in (self.read_button, self.write_button):
             button.setCheckable(True)
             button.setMinimumHeight(46)
@@ -996,7 +982,6 @@ class MainWindow(QMainWindow):
         operation_layout.addLayout(mode_row)
 
         self.disk_map = DiskMapWidget()
-        operation_layout.addWidget(self.disk_map, 1)
         self.disk_map.rangeChanged.connect(self._map_range_changed)
 
         disk_row = QHBoxLayout()
@@ -1016,8 +1001,8 @@ class MainWindow(QMainWindow):
             "выбора физического диска и скрыты по умолчанию. Включай для тестов образов."
         )
         self.show_loop_checkbox.toggled.connect(self.refresh_disks)
-        disk_row.addWidget(self.show_loop_checkbox)
         operation_layout.addLayout(disk_row)
+        operation_layout.addWidget(self.disk_map, 1)
 
         self.clone_gpt_checkbox = QCheckBox("Резервная GPT в конце образа / диска")
         self.clone_gpt_checkbox.setChecked(True)
@@ -1038,7 +1023,11 @@ class MainWindow(QMainWindow):
             "пересчитываются CRC заголовков. Флажок действует только для диапазона с LBA 0."
         )
         self.clone_gpt_checkbox.toggled.connect(self._refresh_section_statuses)
-        operation_layout.addWidget(self.clone_gpt_checkbox)
+        disk_options = QHBoxLayout()
+        disk_options.addWidget(self.clone_gpt_checkbox)
+        disk_options.addStretch()
+        disk_options.addWidget(self.show_loop_checkbox)
+        operation_layout.addLayout(disk_options)
 
         # A fixed-height stack keeps the map at exactly the same height in Read and Write.
         self.mode_controls = QStackedWidget()
@@ -1154,7 +1143,6 @@ class MainWindow(QMainWindow):
 
         self.local_page[1].textChanged.connect(self._storage_settings_changed)
         self.storage_group.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.operation_group.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self._apply_styles()
         self.set_mode("read")
         self.refresh_disks()
@@ -1167,29 +1155,58 @@ class MainWindow(QMainWindow):
             )
             self.windows_ssh_notice.setVisible(True)
         self._refresh_section_statuses()
-        self._update_section_stretch()
+        if settings_error:
+            self._log(f"Настройки не загружены: {settings_error}")
 
-    def _section_expanded(self, section: CollapsibleSection, expanded: bool) -> None:
-        if expanded:
-            other = self.operation_group if section is self.storage_group else self.storage_group
-            other.set_expanded(False, notify=False)
-        self._update_section_stretch()
+    def _open_settings(self):
+        if self.active_worker and self.active_worker.isRunning():
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Настройки DiskStream")
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(QLabel("Подкаталог XZ рядом с программой:"))
+        folder = QLineEdit(self.settings.xz_folder)
+        folder.setPlaceholderText("Автоматический поиск")
+        layout.addWidget(folder)
+        notice = QLabel(
+            "Только для XZ, который запускается без повышения прав. "
+            "На привилегированный DD эта настройка не влияет."
+        )
+        notice.setWordWrap(True)
+        layout.addWidget(notice)
+        save = QCheckBox("Сохранять настройки в DiskStream.ini рядом с программой")
+        save.setChecked(self.settings.persistent)
+        layout.addWidget(save)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Отмена")
+        layout.addWidget(buttons)
+        buttons.rejected.connect(dialog.reject)
+
+        def apply_settings():
+            try:
+                updated = Settings(folder.text().strip(), save.isChecked())
+                updated.xz_path(self.settings_file.parent)
+                updated.save(self.settings_file, self.settings)
+            except (OSError, ValueError) as exc:
+                QMessageBox.warning(dialog, "Настройки не сохранены", str(exc))
+                return
+            self.settings = updated
+            dialog.accept()
+            self._image_selected()
+
+        buttons.accepted.connect(apply_settings)
+        dialog.exec()
+
+    def _xz_command(self) -> str:
+        custom = self.settings.xz_path(self.settings_file.parent)
+        command = str(custom) if custom is not None else resolve_command("xz")
+        if command is None:
+            raise DiskStreamError("Не найдена системная утилита: xz")
+        return command
 
     def _storage_settings_changed(self, *_):
         self._storage_conflict_error = None
         self._refresh_section_statuses()
-
-    def _update_section_stretch(self) -> None:
-        storage_index = self.root_layout.indexOf(self.storage_group)
-        operation_index = self.root_layout.indexOf(self.operation_group)
-        spacer_index = self.root_layout.indexOf(self.section_spacer)
-        if storage_index >= 0:
-            self.root_layout.setStretch(storage_index, 0)
-        if operation_index >= 0:
-            self.root_layout.setStretch(operation_index, 1 if self.operation_group.expanded else 0)
-        if spacer_index >= 0:
-            self.root_layout.setStretch(spacer_index, 1 if self.storage_group.expanded else 0)
-        self.root_layout.activate()
 
     def _storage_validation_error(self) -> str | None:
         if self._storage_conflict_error:
@@ -1295,12 +1312,12 @@ class MainWindow(QMainWindow):
         self._refresh_section_statuses()
         if storage_error:
             self.validation_notice.setText(storage_error)
-            self.storage_group.set_expanded(True)
+            self.forms_scroll.ensureWidgetVisible(self.storage_group.header)
             self._log(f"Проверка не пройдена: {storage_error}")
             return False
         if operation_error:
             self.validation_notice.setText(operation_error)
-            self.operation_group.set_expanded(True)
+            self.forms_scroll.ensureWidgetVisible(self.operation_group.header)
             self._log(f"Проверка не пройдена: {operation_error}")
             return False
         self.validation_notice.clear()
@@ -1308,7 +1325,7 @@ class MainWindow(QMainWindow):
 
     def _apply_styles(self):
         self.setStyleSheet("""
-            QMainWindow, QWidget { background: #171e27; color: #e6edf3; }
+            QMainWindow, QWidget { background: #171e27; color: #e6edf3; font-size: 13px; }
             QWidget#sectionContent { background: transparent; border: 0; }
             QLineEdit, QComboBox, QSpinBox, QPlainTextEdit {
                 color: #edf3f8; background-color: #101923;
@@ -1336,15 +1353,16 @@ class MainWindow(QMainWindow):
             QPushButton { background: #2a3948; border: 1px solid #526172; border-radius: 6px; padding: 7px 12px; }
             QPushButton:hover { background: #35495c; }
             QPushButton:checked { background: #245c86; border: 2px solid #69b8f3; }
+            QPushButton#writeMode:checked { background: #633d27; border: 2px solid #f2a96f; }
             QPushButton:disabled { color: #78838f; background: #222a33; }
-            QCheckBox { spacing: 8px; font-size: 11px; }
+            QCheckBox { spacing: 8px; }
             QProgressBar { border: 1px solid #4d5967; border-radius: 5px; text-align: center; background: #222c38; min-height: 20px; }
             QProgressBar::chunk { background: #368bca; border-radius: 4px; }
             QToolButton { text-align: left; }
         """)
 
         # Apply the input palette directly to each editor as well as the window.
-        # A stylesheet attached to the accordion content QWidget used to shadow
+        # A stylesheet attached to the section content QWidget used to shadow
         # the parent rules on some Qt platform styles; direct rules avoid that.
         input_style = """
             QLineEdit, QComboBox, QSpinBox, QPlainTextEdit {
@@ -1780,7 +1798,7 @@ class MainWindow(QMainWindow):
         try:
             if kind in {"local", "smb"}:
                 path = str(Path(self.storage_directory()).expanduser() / name)
-                size = xz_uncompressed_size(path)
+                size = xz_uncompressed_size(path, xz_command=self._xz_command())
             else:
                 host, user, port, directory, target = self._ssh_args()
                 remote_path = directory.rstrip("/") + "/" + name
@@ -2033,8 +2051,9 @@ class MainWindow(QMainWindow):
         if not self._validate_before_start():
             return
         try:
-            required_tools = ("dd", "xz") if os.name == "nt" else ("dd", "xz", "lsblk")
+            required_tools = ("dd",) if os.name == "nt" else ("dd", "lsblk")
             require_commands(*required_tools)
+            xz_command = self._xz_command()
             if not self.privileged_client.ready:
                 auth_name = "UAC" if os.name == "nt" else "Polkit"
                 raise DiskStreamError(self.privileged_client.error or f"Ожидается {auth_name}-аутентификация. Запроси права повторно.")
@@ -2146,6 +2165,7 @@ class MainWindow(QMainWindow):
                     disk_serial=disk.serial,
                     disk_wwn=disk.wwn,
                     clone_gpt=clone_gpt,
+                    xz_command=xz_command,
                 )
                 self._log(f"Подготовлено чтение: {disk.path}, LBA {start}–{end}.")
             else:
@@ -2225,6 +2245,7 @@ class MainWindow(QMainWindow):
                     disk_serial=disk.serial,
                     disk_wwn=disk.wwn,
                     clone_gpt=clone_gpt,
+                    xz_command=xz_command,
                 )
                 self._log(f"Подготовлена запись: {filename} → {disk.path}, начальный LBA {start}.")
 
@@ -2235,7 +2256,7 @@ class MainWindow(QMainWindow):
                 self._storage_conflict_error = message.splitlines()[0]
                 self._validation_attempted["storage"] = True
                 self._refresh_section_statuses()
-                self.storage_group.set_expanded(True)
+                self.forms_scroll.ensureWidgetVisible(self.storage_group.header)
             self.validation_notice.setText(message.splitlines()[0])
             QMessageBox.critical(self, "Не удалось запустить операцию", str(exc))
 

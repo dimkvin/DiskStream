@@ -15,6 +15,7 @@ __pycache__/
 
 # Local IDE state
 .vscode/.ropeproject/
+/DiskStream.ini
 
 # External platform tools: developer downloads binaries here; never commit them.
 /vendor_tools/*
