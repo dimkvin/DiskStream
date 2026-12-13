@@ -4,6 +4,8 @@ version = "0.2.1"
 description = "Потоковое резервирование и восстановление диапазонов физических дисков"
 readme = "README.md"
 requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [
     { name = "Сергиенко Дмитрий (@Dimkvin)", email = "dimkvin@ya.ru" },
     { name = "OpenAI ChatGPT" }
