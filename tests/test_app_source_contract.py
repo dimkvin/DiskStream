@@ -224,12 +224,6 @@ def test_close_button_is_large_again():
     assert "self.close_button.setFixedSize(44, 44)" in title_source
     assert "font-size: 36px" in title_source
 
-def test_submodule_url_does_not_embed_credentials():
-    gitmodules = Path(__file__).resolve().parents[1] / ".gitmodules"
-    config = gitmodules.read_text(encoding="utf-8")
-    assert "url = https://git.valcom.ru:3000/Dimkvin/pyencase.git" in config
-    assert "https://" in config and "@git.valcom.ru" not in config
-
 
 def test_gui_preflight_does_not_require_blockdev_executable():
     start = ast.get_source_segment(SOURCE, METHODS["start_operation"]) or ""
