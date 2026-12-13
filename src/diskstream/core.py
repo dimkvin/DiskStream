@@ -466,10 +466,12 @@ def path_is_on_disk(path: str, disk: Disk) -> bool:
     return os.path.realpath(disk.path) in backing
 
 
-def xz_uncompressed_size(path: str) -> int:
-    require_commands("xz")
+def xz_uncompressed_size(path: str, *, xz_command: str | None = None) -> int:
+    if xz_command is None:
+        require_commands("xz")
+        xz_command = resolve_command("xz") or "xz"
     proc = subprocess.run(
-        [resolve_command("xz") or "xz", "--robot", "--list", path],
+        [xz_command, "--robot", "--list", path],
         capture_output=True,
         text=True,
         check=False,

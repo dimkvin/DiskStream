@@ -59,23 +59,6 @@ def test_close_event_stops_the_timer_created_by_main_window():
     assert "privileged_timer" not in self_attributes(METHODS["closeEvent"])
 
 
-def test_storage_group_is_open_first_and_operation_starts_collapsed():
-    assert 'CollapsibleSection("Хранилище образов", expanded=True)' in SOURCE
-    assert 'CollapsibleSection("Операция", expanded=False)' in SOURCE
-
-
-def test_accordion_header_cannot_collapse_the_active_section():
-    method = next(
-        node for node in TREE.body
-        if isinstance(node, ast.ClassDef) and node.name == "CollapsibleSection"
-    )
-    clicked = next(node for node in method.body if isinstance(node, ast.FunctionDef) and node.name == "_header_clicked")
-    text = ast.get_source_segment(SOURCE, clicked) or ""
-    assert "if not checked" in text
-    assert "self.header.setChecked(True)" in text
-    assert "self.set_expanded(True, notify=False)" in text
-
-
 def test_disk_map_keeps_real_sector_coordinates_with_weighted_visual_segments():
     widget = next(
         node for node in TREE.body
@@ -127,13 +110,13 @@ def test_legend_color_markers_reserve_text_space_instead_of_covering_labels():
 def test_primary_sections_have_large_bordered_headers():
     section = next(
         node for node in TREE.body
-        if isinstance(node, ast.ClassDef) and node.name == "CollapsibleSection"
+        if isinstance(node, ast.ClassDef) and node.name == "FormSection"
     )
     assert isinstance(section.bases[0], ast.Name) and section.bases[0].id == "QFrame"
     section_source = ast.get_source_segment(SOURCE, section) or ""
     assert 'self.setObjectName("primarySection")' in section_source
     assert "QFrame.Shape.StyledPanel" in section_source
-    assert "self.header.setMinimumHeight(54)" in section_source
+    assert "self.header = QLabel(title)" in section_source
     assert 'font-size: 17px; font-weight: 700;' in section_source
 
 
@@ -176,8 +159,8 @@ def test_frameless_header_keeps_the_window_draggable_and_closable():
 
 
 def test_storage_image_selector_is_in_the_storage_group():
-    storage_constructor = SOURCE.index('self.storage_group = CollapsibleSection')
-    operation_constructor = SOURCE.index('root.addWidget(self.operation_group)')
+    storage_constructor = SOURCE.index('self.storage_group = FormSection')
+    operation_constructor = SOURCE.index('forms_layout.addWidget(self.operation_group)')
     image_row = SOURCE.index('image_row = QHBoxLayout()')
     assert storage_constructor < image_row < operation_constructor
 
@@ -203,10 +186,10 @@ def test_text_inputs_have_high_contrast_borders_and_focus_state():
     assert "input_widget.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)" in styles
 
 
-def test_accordion_content_does_not_shadow_input_stylesheets():
+def test_section_content_does_not_shadow_input_stylesheets():
     section = next(
         node for node in TREE.body
-        if isinstance(node, ast.ClassDef) and node.name == "CollapsibleSection"
+        if isinstance(node, ast.ClassDef) and node.name == "FormSection"
     )
     section_source = ast.get_source_segment(SOURCE, section) or ""
     assert 'self.content.setObjectName("sectionContent")' in section_source
@@ -227,7 +210,8 @@ def test_close_button_is_large_again():
 
 def test_gui_preflight_does_not_require_blockdev_executable():
     start = ast.get_source_segment(SOURCE, METHODS["start_operation"]) or ""
-    assert 'required_tools = ("dd", "xz") if os.name == "nt" else ("dd", "xz", "lsblk")' in start
+    assert 'required_tools = ("dd",) if os.name == "nt" else ("dd", "lsblk")' in start
+    assert "xz_command = self._xz_command()" in start
     assert "blockdev" not in start
 
 
