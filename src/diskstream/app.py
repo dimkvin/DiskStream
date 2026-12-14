@@ -230,7 +230,6 @@ class FramelessTitleBar(QWidget):
             "QToolButton:hover { background: #35495c; }"
         )
         layout.addWidget(self.settings_button)
-        self.settings_button.setVisible(os.name == "nt")
 
         self.close_button = QToolButton()
         self.close_button.setText("×")
@@ -972,8 +971,7 @@ class MainWindow(QMainWindow):
         self.settings = Settings()
         settings_error = ""
         try:
-            if os.name == "nt":
-                self.settings = Settings.load(self.settings_file)
+            self.settings = Settings.load(self.settings_file)
         except (OSError, ValueError) as exc:
             settings_error = str(exc)
 
@@ -1283,12 +1281,12 @@ class MainWindow(QMainWindow):
             self._log(f"Настройки не загружены: {settings_error}")
 
     def _open_settings(self):
-        if os.name != "nt" or (self.active_worker and self.active_worker.isRunning()):
+        if self.active_worker and self.active_worker.isRunning():
             return
         dialog = QDialog(self)
         dialog.setWindowTitle("Настройки DiskStream")
         layout = QVBoxLayout(dialog)
-        tool_settings = self._windows_tool_settings(dialog, layout)
+        tool_settings = self._windows_tool_settings(dialog, layout) if os.name == "nt" else None
         save = FormCheckBox("Сохранять настройки в DiskStream.ini рядом с программой")
         save.setChecked(self.settings.persistent)
         layout.addWidget(save)
@@ -1299,9 +1297,13 @@ class MainWindow(QMainWindow):
 
         def apply_settings():
             try:
-                updated = tool_settings(save.isChecked())
-                updated.xz_path(self.settings_file.parent)
-                updated.save(self.settings_file, self.settings)
+                if tool_settings is None:
+                    updated = replace(self.settings, persistent=save.isChecked())
+                else:
+                    updated = tool_settings(save.isChecked())
+                    updated.xz_path(self.settings_file.parent)
+                if updated != self.settings:
+                    updated.save(self.settings_file, self.settings)
             except (DiskStreamError, OSError, ValueError) as exc:
                 QMessageBox.warning(dialog, "Настройки не сохранены", str(exc))
                 return

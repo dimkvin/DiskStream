@@ -1,9 +1,9 @@
 import os
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QCheckBox, QDialog, QDialogButtonBox, QLineEdit
 
 from diskstream import app
 from diskstream.core import Disk, Partition
@@ -21,9 +21,42 @@ def test_linux_ignores_saved_tool_paths(monkeypatch, tmp_path):
     monkeypatch.setattr(app, "resolve_command", lambda name: f"/usr/bin/{name}")
     window = app.MainWindow()
     try:
-        assert window.settings == app.Settings()
+        assert window.settings.persistent
         assert window._xz_command() == "/usr/bin/xz"
         assert ini.read_text(encoding="utf-8") == previous
+    finally:
+        window.close()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Linux-only settings dialog")
+def test_linux_settings_offer_only_ini_persistence(monkeypatch, tmp_path):
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    qt = QApplication.instance() or QApplication([])
+    ini = tmp_path / "DiskStream.ini"
+    monkeypatch.setattr(app, "settings_path", lambda: ini)
+    monkeypatch.setattr(app, "enumerate_disks", lambda **_options: [])
+    window = app.MainWindow()
+    try:
+        for enabled in (True, False):
+            observed = []
+
+            def submit():
+                dialog = qt.activeModalWidget()
+                if isinstance(dialog, QDialog):
+                    checkboxes = dialog.findChildren(QCheckBox)
+                    observed.append((len(checkboxes), len(dialog.findChildren(QLineEdit))))
+                    if len(checkboxes) == 1:
+                        checkboxes[0].setChecked(enabled)
+                        dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Ok).click()
+                    else:
+                        dialog.reject()
+
+            QTimer.singleShot(0, submit)
+            window._open_settings()
+            assert observed == [(1, 0)]
+            assert ini.exists() == enabled
+            if enabled:
+                assert ini.read_text(encoding="utf-8").strip() == "[DiskStream]"
     finally:
         window.close()
 
@@ -46,7 +79,8 @@ def test_main_window_keeps_both_forms_open_and_footer_outside_scroll(monkeypatch
         assert window.mode_switch.geometry().bottom() < window.forms_scroll.y()
         assert window.start_button.text() == "Создать образ"
         assert window.image_label.text() == "Новый образ:"
-        assert window.title_bar.settings_button.isVisible() == (os.name == "nt")
+        assert window.title_bar.settings_button.isVisible()
+        assert window.title_bar.settings_button.x() < window.title_bar.close_button.x()
         assert not window.log.isVisible()
 
         map_height = window.disk_map.height()

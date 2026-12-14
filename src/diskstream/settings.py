@@ -63,7 +63,9 @@ class Settings:
         if path.exists() and not previous.persistent:
             raise ValueError(f"Файл {path} уже существует. DiskStream не будет его перезаписывать.")
         config = configparser.ConfigParser(interpolation=None)
-        config["DiskStream"] = {"xz_folder": self.xz_folder}
+        config.add_section("DiskStream")
+        if self.xz_folder:
+            config["DiskStream"]["xz_folder"] = self.xz_folder
         if self.windows_tools_folder:
             config["DiskStream"]["windows_tools_folder"] = self.windows_tools_folder
         temporary = None
