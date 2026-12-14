@@ -45,6 +45,7 @@ class OperationSpec:
     disk_wwn: str = ""
     clone_gpt: bool = False
     xz_command: str = ""
+    external_dd: tuple[str, str] | None = None
 
 
 class OperationWorker(QThread):
@@ -108,7 +109,7 @@ class OperationWorker(QThread):
         return f"{directory}/{self.spec.filename}" if directory != "/" else f"/{self.spec.filename}"
 
     def _privileged_request(self, action: str, byte_count: int) -> dict:
-        return {
+        request = {
             "action": action,
             "disk_path": self.spec.disk_path,
             "sector_size": self.spec.sector_size,
@@ -120,6 +121,10 @@ class OperationWorker(QThread):
             "disk_wwn": self.spec.disk_wwn,
             "clone_gpt": self.spec.clone_gpt,
         }
+        if os.name == "nt" and self.spec.external_dd is not None:
+            path, digest = self.spec.external_dd
+            request["external_dd"] = {"path": path, "sha256": digest}
+        return request
 
     def _progress_callback(self, copied: int) -> None:
         self._last_progress_bytes = copied

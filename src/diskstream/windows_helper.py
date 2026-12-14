@@ -7,8 +7,11 @@ accepts only validated read/write ranges over an authenticated local named pipe.
 from __future__ import annotations
 
 import ctypes
+import hashlib
 import json
 import os
+import re
+import secrets
 import subprocess
 import sys
 import threading
@@ -27,7 +30,7 @@ from .core import (
 )
 from .gpt import GPTNotFound, read_gpt_fd, relocate_gpt_fd, transform_read_stream
 from .windows_devices import build_windows_dd_command, physical_drive_number, windows_dd_executable
-from .windows_raw import open_physical_drive_fd
+from .windows_raw import open_locked_executable_fd, open_physical_drive_fd
 
 _FSCTL_LOCK_VOLUME = 0x00090018
 _FSCTL_UNLOCK_VOLUME = 0x0009001C
@@ -297,10 +300,61 @@ class _ConnectionSink:
         return total
 
 
+def _confirm_external_dd(path: Path, digest: str, disk: Disk, reading: bool) -> bool:
+    message_box = ctypes.WinDLL("user32").MessageBoxW
+    message_box.argtypes = (ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint)
+    message_box.restype = ctypes.c_int
+    action = "Чтение с диска" if reading else "Запись на диск"
+    text = (
+        f"{action}: {disk.path}\n\n"
+        f"Запустить этот внешний DD с правами администратора?\n{path}\n\n"
+        f"SHA-256: {digest}\n\n"
+        "Подтверждай только если доверяешь программе и файлам в её папке."
+    )
+    # Yes/No, warning icon, default No, foreground, topmost.
+    return message_box(None, text, "DiskStream — внешний DD", 0x00050134) == 6
+
+
+@contextmanager
+def _dd_for_operation(connection, request: dict, disk: Disk, *, reading: bool):
+    if "external_dd" not in request:
+        yield windows_dd_executable()
+        return
+    identity = request["external_dd"]
+    if not isinstance(identity, dict):
+        raise DiskStreamError("Не указан проверенный внешний DD.")
+    raw_path, digest = identity.get("path"), identity.get("sha256")
+    if (
+        not isinstance(raw_path, str) or any(ord(char) < 32 for char in raw_path)
+        or not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest)
+    ):
+        raise DiskStreamError("Некорректный путь или SHA-256 внешнего DD.")
+    path = Path(raw_path)
+    if not path.is_absolute() or path.name.lower() != "dd.exe":
+        raise DiskStreamError("Нужен полный путь к файлу dd.exe.")
+    path = path.resolve(strict=True)
+    if path.name.lower() != "dd.exe" or not path.is_file():
+        raise DiskStreamError("Внешний DD не найден.")
+    with os.fdopen(open_locked_executable_fd(str(path)), "rb") as stream:
+        if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
+            raise DiskStreamError("Внешний DD изменился после проверки. Проверь выбранную папку заново.")
+        if not _confirm_external_dd(path, digest, disk, reading):
+            raise DiskStreamError("Запуск внешнего DD отменён.")
+        # A late approval must not start DD after the client timed out or cancelled.
+        token = secrets.token_hex(16)
+        _send_json(connection, event="external_dd_approved", token=token)
+        if not connection.poll(5.0) or _receive_frame(connection) != (
+            "json", {"action": "start_external_dd", "token": token},
+        ):
+            raise DiskStreamError("Операция с внешним DD больше не ожидается.")
+        yield str(path)
+
+
 def _start_dd(command: list[str], *, reading: bool) -> subprocess.Popen:
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     return subprocess.Popen(
         command,
+        executable=command[0],
         stdin=subprocess.PIPE if not reading else subprocess.DEVNULL,
         stdout=subprocess.PIPE if reading else subprocess.DEVNULL,
         stderr=subprocess.PIPE,
@@ -342,15 +396,11 @@ def _run_read(connection, request: dict) -> None:
                 f"передано {image_sectors}. Обнови диапазон чтения."
             )
 
-    command = build_windows_dd_command(
-        windows_dd_executable(),
-        "read",
-        current.path,
-        current.logical_sector_size,
-        offset,
-        byte_count,
-    )
-    process = _start_dd(command, reading=True)
+    with _dd_for_operation(connection, request, current, reading=True) as executable:
+        command = build_windows_dd_command(
+            executable, "read", current.path, current.logical_sector_size, offset, byte_count,
+        )
+        process = _start_dd(command, reading=True)
     _ACTIVE_PROCESS = process
     stderr_result: list[str] = []
     stderr_thread = threading.Thread(target=_read_stderr, args=(process.stderr, stderr_result), daemon=True)
@@ -391,14 +441,15 @@ def _run_read(connection, request: dict) -> None:
 
 def _run_write(connection, request: dict) -> None:
     current, offset, byte_count = _validate_request(request, action="write")
-    with _locked_disk_volumes(current):
-        _run_write_locked(connection, request, current, offset, byte_count)
+    with _dd_for_operation(connection, request, current, reading=False) as executable:
+        with _locked_disk_volumes(current):
+            _run_write_locked(connection, request, current, offset, byte_count, executable)
 
 
-def _run_write_locked(connection, request: dict, current: Disk, offset: int, byte_count: int) -> None:
+def _run_write_locked(connection, request: dict, current: Disk, offset: int, byte_count: int, executable: str) -> None:
     global _ACTIVE_PROCESS
     command = build_windows_dd_command(
-        windows_dd_executable(),
+        executable,
         "write",
         current.path,
         current.logical_sector_size,

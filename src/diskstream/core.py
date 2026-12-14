@@ -171,8 +171,8 @@ def require_commands(*commands: str) -> None:
     if missing:
         if os.name == "nt" and "dd" in missing:
             raise DiskStreamError(
-                "Не найден совместимый Windows dd.exe. Положи Chrysocome/RebootTools "
-                "dd.exe (версия 0.6 beta 3) в vendor_tools рядом с DiskStream."
+                "Не найден совместимый DD для Windows. Проверь установку DiskStream "
+                "или выбери папку с RawWrite DD и XZ в настройках."
             )
         raise DiskStreamError("Не найдены системные утилиты: " + ", ".join(missing))
 

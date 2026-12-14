@@ -406,7 +406,9 @@ class WindowsPrivilegedSession:
             b"J" + json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         )
 
-    def _receive(self, timeout: float, cancel_event: threading.Event | None = None) -> tuple[str, bytes | dict]:
+    def _receive(
+        self, timeout: float, cancel_event: threading.Event | None = None, *, abort_on_timeout: bool = False,
+    ) -> tuple[str, bytes | dict]:
         connection = self._get_connection()
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
@@ -421,11 +423,13 @@ class WindowsPrivilegedSession:
                 kernel32 = _kernel32_process_api()
                 if kernel32.WaitForSingleObject(handle, 0) == _WAIT_OBJECT_0:
                     raise DiskStreamError(self.error or "UAC-помощник завершился во время операции.")
+        if abort_on_timeout:
+            self.abort()
         raise DiskStreamError("Истекло время ожидания ответа UAC-помощника.")
 
-    def _expect(self, event_name: str, *, timeout: float, cancel_event=None) -> dict:
+    def _expect(self, event_name: str, *, timeout: float, cancel_event=None, abort_on_timeout: bool = False) -> dict:
         while True:
-            frame_type, payload = self._receive(timeout, cancel_event)
+            frame_type, payload = self._receive(timeout, cancel_event, abort_on_timeout=abort_on_timeout)
             if frame_type != "json" or not isinstance(payload, dict):
                 raise DiskStreamError("Во время управляющей операции получен неожиданный блок данных.")
             event = payload.get("event")
@@ -444,6 +448,18 @@ class WindowsPrivilegedSession:
             self._send(request)
             return self._expect(expected_event, timeout=timeout)
 
+    def _begin_stream(self, request: dict, cancel_event: threading.Event) -> dict:
+        self._send(request)
+        if "external_dd" in request:
+            approval = self._expect(
+                "external_dd_approved", timeout=180.0, cancel_event=cancel_event, abort_on_timeout=True,
+            )
+            if cancel_event.is_set():
+                self.abort()
+                raise DiskStreamError("Операция отменена.")
+            self._send({"action": "start_external_dd", "token": approval["token"]})
+        return self._expect("started", timeout=60.0, cancel_event=cancel_event)
+
     def read_stream(
         self,
         request: dict,
@@ -455,8 +471,7 @@ class WindowsPrivilegedSession:
         if byte_count <= 0:
             raise DiskStreamError("Размер диапазона чтения должен быть больше нуля.")
         with self._io_lock:
-            self._send(request)
-            started = self._expect("started", timeout=60.0, cancel_event=cancel_event)
+            started = self._begin_stream(request, cancel_event)
             if int(started.get("byte_count") or -1) != byte_count:
                 self.abort()
                 raise DiskStreamError("UAC-помощник подтвердил другой размер чтения.")
@@ -494,8 +509,7 @@ class WindowsPrivilegedSession:
         if byte_count <= 0:
             raise DiskStreamError("Размер образа должен быть больше нуля.")
         with self._io_lock:
-            self._send(request)
-            started = self._expect("started", timeout=60.0, cancel_event=cancel_event)
+            started = self._begin_stream(request, cancel_event)
             if int(started.get("byte_count") or -1) != byte_count:
                 self.abort()
                 raise DiskStreamError("UAC-помощник подтвердил другой размер записи.")
