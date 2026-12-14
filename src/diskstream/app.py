@@ -95,13 +95,16 @@ class FormCheckBox(QCheckBox):
         if not self.isEnabled():
             border = "#626e7a"
         elif self.hasFocus() or self.underMouse():
-            border = "#a6d7f7"
+            border = "#b9e2ff"
         else:
-            border = "#8eb6d5" if checked else "#8296a8"
+            border = "#8eb6d5" if checked else "#c2d3e2"
+        thickness = 2 if self.isEnabled() and not checked else 1
+        fill = "#18232e"
+        if self.isEnabled():
+            fill = "#264960" if checked else "#263747"
         with QPainter(self) as painter:
-            painter.setPen(QColor(border))
-            painter.setBrush(QColor("#264960" if checked and self.isEnabled() else "#18232e"))
-            painter.drawRect(rect.adjusted(0, 0, -1, -1))
+            painter.fillRect(rect, QColor(border))
+            painter.fillRect(rect.adjusted(thickness, thickness, -thickness, -thickness), QColor(fill))
             if checked:
                 center = rect.center()
                 painter.setPen(QPen(QColor("#f0f7ff" if self.isEnabled() else "#98a5b1"), 2))
