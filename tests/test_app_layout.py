@@ -2,6 +2,7 @@ import os
 
 import pytest
 from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QPushButton, QVBoxLayout
 
 from diskstream import app
@@ -107,7 +108,7 @@ def test_disk_metadata_stays_below_partition_names(monkeypatch):
 
     monkeypatch.setattr(disk_map, "_draw_chip", draw_chip)
     bar = disk_map._bar_rect()
-    disk_map._draw_partition_legend(LinkPainter(), bar)
+    disk_map._draw_partition_legend(LinkPainter(), bar, {})
 
     names = chips[:-3]
     metadata = chips[-3:]
@@ -126,3 +127,34 @@ def test_disk_metadata_stays_below_partition_names(monkeypatch):
         assert points[-1].y() == y
         assert all(disk_map.rect().contains(point) for point in points)
         assert [point.y() for point in points] == sorted(point.y() for point in points)
+
+
+def test_write_map_marks_only_shared_sectors_and_links_partition_hover(monkeypatch):
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    qt = QApplication.instance() or QApplication([])
+    partitions = (
+        Partition("/dev/nvme0n1p1", "nvme0n1p1", 10, 10, 5120, "vfat", "BOOT"),
+        Partition("/dev/nvme0n1p2", "nvme0n1p2", 30, 20, 10240, "exfat"),
+    )
+    disk_map = app.DiskMapWidget()
+    disk_map.resize(780, 252)
+    disk_map.set_disk(Disk("/dev/nvme0n1", "nvme0n1", 50 * 512, 512, 4096, partitions=partitions))
+    assert disk_map._write_overlaps() == {}
+    disk_map.set_mode("write")
+    disk_map.set_write_range(20, 10)
+    assert disk_map._write_overlaps() == {}
+    disk_map.set_write_range(7, 0)
+    assert disk_map._write_overlaps() == {}
+    disk_map.set_write_range(15, 40)
+    assert disk_map._write_overlaps() == {0: (15, 20), 1: (30, 50)}
+    disk_map.show()
+    try:
+        qt.processEvents()
+        segment, chip = [rect for index, rect in disk_map._partition_hits if index == 0]
+        for rect in (segment, chip):
+            QTest.mouseMove(disk_map, rect.center())
+            assert disk_map._hovered_partition == 0
+        QTest.mouseMove(disk_map, disk_map.rect().topLeft())
+        assert disk_map._hovered_partition is None
+    finally:
+        disk_map.close()

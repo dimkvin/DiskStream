@@ -6,8 +6,8 @@ import sys
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, QRect, Qt, Signal, QThread, QTimer
-from PySide6.QtGui import QColor, QFont, QFontDatabase, QFontMetrics, QPainter, QPen, QPolygon
+from PySide6.QtCore import QPoint, QRect, QRectF, Qt, Signal, QThread, QTimer
+from PySide6.QtGui import QBrush, QColor, QFont, QFontDatabase, QFontMetrics, QPainter, QPen, QPolygon
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -314,6 +314,8 @@ class DiskMapWidget(QWidget):
         self._drag_start = 0
         self._drag_end = 1
         self._hover_position: QPoint | None = None
+        self._hovered_partition: int | None = None
+        self._partition_hits: list[tuple[int, QRect]] = []
         self.setMinimumHeight(252)
         self.setMaximumHeight(292)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
@@ -322,6 +324,8 @@ class DiskMapWidget(QWidget):
 
     def set_disk(self, disk: Disk | None) -> None:
         self.disk = disk
+        self._hovered_partition = None
+        self._partition_hits.clear()
         if disk:
             self.start_lba = 0
             self.end_lba_exclusive = max(1, disk.sectors)
@@ -527,7 +531,18 @@ class DiskMapWidget(QWidget):
         )
         return width
 
-    def _draw_partition_legend(self, painter: QPainter, bar: QRect) -> None:
+    def _write_overlaps(self) -> dict[int, tuple[int, int]]:
+        """Only sectors shared by the image and an existing partition are conflicts."""
+        overlaps = {}
+        if self.mode == "write":
+            for index, part in enumerate(self.disk.partitions):
+                start = max(0, self.start_lba, part.start_lba)
+                end = min(self.disk.sectors, self.end_lba_exclusive, part.end_lba_exclusive)
+                if start < end:
+                    overlaps[index] = (start, end)
+        return overlaps
+
+    def _draw_partition_legend(self, painter: QPainter, bar: QRect, overlaps: dict[int, tuple[int, int]]) -> None:
         """Partition labels wrap above a full-width metadata row."""
         left = bar.left()
         right = bar.right() + 1
@@ -541,9 +556,8 @@ class DiskMapWidget(QWidget):
         metrics = QFontMetrics(font)
 
         for index, part in enumerate(partitions):
-            name = part.label or part.name
             fs = part.filesystem or "без ФС"
-            detail = f"{name} · {fs} · {format_bytes(part.size_bytes)}"
+            detail = f"{part.name} · {fs} · {format_bytes(part.size_bytes)}"
             width_hint = min(bar.width(), 360, max(118, metrics.horizontalAdvance(detail) + 50))
             if row == 0 and x > left and x + width_hint > right:
                 row = 1
@@ -562,10 +576,14 @@ class DiskMapWidget(QWidget):
                 break
 
             color = self.PART_COLORS[index % len(self.PART_COLORS)]
+            hovered = index == self._hovered_partition
+            background = "#402631" if index in overlaps else "#263341"
             chip_width = self._draw_chip(
                 painter, x, y, detail, max_width=width_hint,
-                background="#263341", marker_color=color, height=26, font_size=10,
+                background=QColor(background).lighter(145 if hovered else 100),
+                marker_color=color.lighter(155 if hovered else 100), height=26, font_size=10,
             )
+            self._partition_hits.append((index, QRect(x, y, chip_width, 26)))
             x += chip_width + gap
 
         table = self.disk.partition_table.lower()
@@ -618,6 +636,7 @@ class DiskMapWidget(QWidget):
 
     def paintEvent(self, event):  # noqa: N802 - Qt API
         painter = QPainter(self)
+        self._partition_hits.clear()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.fillRect(self.rect(), QColor("#171e27"))
         muted = QColor("#aeb9c5")
@@ -638,6 +657,7 @@ class DiskMapWidget(QWidget):
         )
         operation = "чтения" if self.mode == "read" else "записи"
         has_range = self.end_lba_exclusive > self.start_lba
+        overlaps = self._write_overlaps()
         end_lba = max(self.start_lba, self.end_lba_exclusive - 1)
         range_text = (
             f"LBA {self.start_lba:,} – {end_lba:,}".replace(",", " ")
@@ -654,9 +674,15 @@ class DiskMapWidget(QWidget):
             details += f" · {self.disk.serial}"
         self._draw_chip(
             painter, 16, 45, details, foreground="#b9c7d3",
-            background="#202b37", max_width=max(160, self.width() - 32),
+            background="#202b37", max_width=max(1, available - range_width - 12) if overlaps else available,
             font_size=11, height=29,
         )
+        if overlaps:
+            self._draw_chip(
+                painter, self.width() - range_width - 16, 45, f"Перезапись разделов: {len(overlaps)}",
+                foreground="#ffd7de", background="#402631", marker_color="#ee8296",
+                max_width=max(1, range_width), font_size=11, height=29,
+            )
         bar = self._bar_rect()
         painter.setPen(QPen(QColor("#56616e"), 1))
         painter.setBrush(QColor("#111820"))
@@ -679,41 +705,25 @@ class DiskMapWidget(QWidget):
             painter.setBrush(color)
             painter.drawRect(rect)
 
-            overlap_start = max(p_start, self.start_lba)
-            overlap_end = min(p_end, self.end_lba_exclusive)
-            if self.mode == "write" and overlap_end > overlap_start:
+            if idx in overlaps:
+                overlap_start, overlap_end = overlaps[idx]
                 ox1 = self._lba_to_x(overlap_start)
                 ox2 = self._lba_to_x(overlap_end)
-                overlap_rect = rect.adjusted(0, 0, 0, 0)
-                overlap_rect.setLeft(int(ox1))
-                overlap_rect.setWidth(max(1, int(ox2 - ox1)))
-                covers_start = self.start_lba <= p_start
-                covers_end = self.end_lba_exclusive >= p_end
-                painter.setPen(Qt.PenStyle.NoPen)
-                if covers_start and not covers_end:
-                    painter.setBrush(QColor(245, 248, 252, 175))
-                    painter.drawRect(overlap_rect)
-                elif covers_end and not covers_start:
-                    fraction = min(1.0, (overlap_end - overlap_start) / max(1, part.sectors))
-                    alpha = int(115 + 110 * fraction)
-                    painter.setBrush(QColor(235, 45, 54, alpha))
-                    painter.drawRect(overlap_rect)
-                else:
-                    mid = overlap_start + (overlap_end - overlap_start) // 2
-                    fade_rect = overlap_rect.adjusted(0, 0, 0, 0)
-                    fade_rect.setRight(int(self._lba_to_x(mid)))
-                    painter.setBrush(QColor(245, 248, 252, 155))
-                    painter.drawRect(fade_rect)
-                    red_rect = overlap_rect.adjusted(0, 0, 0, 0)
-                    red_rect.setLeft(int(self._lba_to_x(mid)))
-                    painter.setBrush(QColor(235, 35, 45, 190))
-                    painter.drawRect(red_rect)
+                overlap_rect = QRectF(ox1, bar.top(), ox2 - ox1, bar.height())
+                painter.fillRect(overlap_rect, QColor("#743946"))
+                painter.fillRect(overlap_rect, QBrush(QColor("#c77586"), Qt.BrushStyle.BDiagPattern))
 
-            label = part.label or part.filesystem or part.name
-            if width > 104:
+            self._partition_hits.append((idx, rect))
+            hovered = idx == self._hovered_partition
+            if hovered and rect.width() > 2:
+                painter.setPen(QPen(QColor("#f4e3e7") if idx in overlaps else color.lighter(180), 2))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawRect(rect.adjusted(1, 1, -1, -1))
+
+            if width >= 70:
                 label_font = QFont("Sans Serif", 12, QFont.Weight.DemiBold)
                 chip_text = QFontMetrics(label_font).elidedText(
-                    label, Qt.TextElideMode.ElideRight, max(40, int(width) - 24)
+                    part.name, Qt.TextElideMode.ElideRight, int(width) - 28
                 )
                 chip_width = min(int(width) - 10, max(56, QFontMetrics(label_font).horizontalAdvance(chip_text) + 18))
                 chip_rect = QRect(
@@ -721,28 +731,26 @@ class DiskMapWidget(QWidget):
                     int(bar.center().y() - 16), chip_width, 32,
                 )
                 painter.setPen(Qt.PenStyle.NoPen)
-                painter.setBrush(QColor(13, 22, 31, 175))
+                painter.setBrush(QColor(13, 22, 31, 235 if hovered else 195))
                 painter.drawRoundedRect(chip_rect, 6, 6)
                 painter.setPen(QColor("#ffffff"))
                 painter.setFont(QFont("Sans Serif", 12, QFont.Weight.DemiBold))
                 painter.drawText(chip_rect.adjusted(6, 0, -6, 0), Qt.AlignmentFlag.AlignCenter, chip_text)
 
-        # The range is a translucent wash, not an opaque frame over the partitions.
+        # A fine top rail shows write extent even over free space. Only conflicts get a fill.
         visible_start = max(0, min(self.start_lba, total))
         visible_end = max(visible_start, min(self.end_lba_exclusive, total))
         sx1 = self._lba_to_x(visible_start)
         sx2 = self._lba_to_x(visible_end)
-        selection_width = max(1, int(sx2 - sx1)) if has_range else 0
-        selection = QRect(int(sx1), bar.top(), selection_width, bar.height())
         if self.mode == "read":
             accent = QColor("#80c7ff")
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(42, 139, 218, 28))
+            if has_range:
+                painter.fillRect(QRectF(sx1, bar.top(), sx2 - sx1, bar.height()), QColor(42, 139, 218, 28))
         else:
-            accent = QColor("#f5f7fb")
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(43, 159, 210, 25))
-        painter.drawRoundedRect(selection, 3, 3)
+            accent = QColor("#ffba8b")
+            if has_range:
+                painter.setPen(QPen(accent, 2))
+                painter.drawLine(int(sx1), bar.top(), int(sx2), bar.top())
 
         # Thin edge rails and small pointer handles sit above the map and barely enter it.
         painter.setPen(QPen(QColor(accent.red(), accent.green(), accent.blue(), 195), 2))
@@ -759,7 +767,7 @@ class DiskMapWidget(QWidget):
             ])
             painter.drawPolygon(triangle)
 
-        self._draw_partition_legend(painter, bar)
+        self._draw_partition_legend(painter, bar, overlaps)
         painter.setPen(muted)
         painter.setFont(QFont("Sans Serif", 9))
         if not self.disk.partitions:
@@ -809,6 +817,8 @@ class DiskMapWidget(QWidget):
                 self._drag_end = self._drag_start + (self.end_lba_exclusive - self.start_lba)
                 self._drag_anchor = self._x_to_lba(x)
         if self._drag_mode:
+            self._hovered_partition = None
+            self.update()
             self.setCursor(Qt.CursorShape.ClosedHandCursor)
 
     def mouseMoveEvent(self, event):  # noqa: N802
@@ -819,15 +829,21 @@ class DiskMapWidget(QWidget):
             position = event.position().toPoint()
             bar = self._bar_rect()
             hover = position if position.y() > bar.bottom() + 10 else None
-            if hover != self._hover_position:
+            partition = next((index for index, rect in self._partition_hits if rect.contains(position)), None)
+            if hover != self._hover_position or partition != self._hovered_partition:
                 self._hover_position = hover
+                self._hovered_partition = partition
                 self.update()
-            if not bar.adjusted(-10, -16, 10, 10).contains(position) or self.end_lba_exclusive <= self.start_lba:
+            if (
+                not bar.adjusted(-10, -16, 10, 10).contains(position)
+                or self.end_lba_exclusive <= self.start_lba
+                or (self.mode == "write" and self.write_locked_at_zero)
+            ):
                 self.unsetCursor()
                 return
             left_x = self._lba_to_x(self.start_lba)
             right_x = self._lba_to_x(self.end_lba_exclusive)
-            if abs(x - left_x) <= 12 or abs(x - right_x) <= 12:
+            if self.mode == "read" and (abs(x - left_x) <= 12 or abs(x - right_x) <= 12):
                 self.setCursor(Qt.CursorShape.SizeHorCursor)
             elif left_x < x < right_x:
                 self.setCursor(Qt.CursorShape.OpenHandCursor)
@@ -864,6 +880,7 @@ class DiskMapWidget(QWidget):
 
     def leaveEvent(self, event):  # noqa: N802
         self._hover_position = None
+        self._hovered_partition = None
         self.update()
         super().leaveEvent(event)
 
