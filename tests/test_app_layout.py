@@ -3,33 +3,27 @@ import os
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QPushButton, QVBoxLayout
+from PySide6.QtWidgets import QApplication
 
 from diskstream import app
 from diskstream.core import Disk, Partition
 
 
-@pytest.mark.skipif(os.name == "nt", reason="Linux XZ picker")
-def test_linux_xz_picker_changes_the_executable_used_by_the_app(monkeypatch, tmp_path):
+@pytest.mark.skipif(os.name == "nt", reason="Linux system tools")
+def test_linux_ignores_saved_tool_paths(monkeypatch, tmp_path):
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
     qt = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(app, "settings_path", lambda: tmp_path / "DiskStream.ini")
+    ini = tmp_path / "DiskStream.ini"
+    previous = "[DiskStream]\nxz_folder = tools\nlinux_xz_path = /old/custom-xz\n"
+    ini.write_text(previous, encoding="utf-8")
+    monkeypatch.setattr(app, "settings_path", lambda: ini)
     monkeypatch.setattr(app, "enumerate_disks", lambda **_options: [])
-    executable = tmp_path / "custom xz"
-    executable.touch(mode=0o755)
-    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_args: (str(executable), ""))
+    monkeypatch.setattr(app, "resolve_command", lambda name: f"/usr/bin/{name}")
     window = app.MainWindow()
     try:
-        dialog = QDialog(window)
-        settings = window._linux_xz_settings(dialog, QVBoxLayout(dialog))
-        choose, reset = dialog.findChildren(QPushButton)
-        choose.click()
-        selected = settings(True)
-        assert window._xz_command(selected) == str(executable.resolve())
-        selected.save(window.settings_file, window.settings)
-        assert app.Settings.load(window.settings_file) == selected
-        reset.click()
-        assert settings(True).xz_path(tmp_path) is None
+        assert window.settings == app.Settings()
+        assert window._xz_command() == "/usr/bin/xz"
+        assert ini.read_text(encoding="utf-8") == previous
     finally:
         window.close()
 
@@ -52,8 +46,7 @@ def test_main_window_keeps_both_forms_open_and_footer_outside_scroll(monkeypatch
         assert window.mode_switch.geometry().bottom() < window.forms_scroll.y()
         assert window.start_button.text() == "Создать образ"
         assert window.image_label.text() == "Новый образ:"
-        assert window.title_bar.settings_button.isVisible()
-        assert window.title_bar.settings_button.x() < window.title_bar.close_button.x()
+        assert window.title_bar.settings_button.isVisible() == (os.name == "nt")
         assert not window.log.isVisible()
 
         map_height = window.disk_map.height()

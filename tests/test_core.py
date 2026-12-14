@@ -316,11 +316,26 @@ def test_resolve_command_uses_nuitka_onefile_containing_dir(monkeypatch, tmp_pat
 
     vendor = tmp_path / "vendor_tools"
     vendor.mkdir()
-    bundled = vendor / "xz"
+    bundled = vendor / "xz.exe"
     bundled.write_text("placeholder", encoding="utf-8")
+    monkeypatch.setattr(core, "os", SimpleNamespace(name="nt"))
     monkeypatch.setattr(shutil, "which", lambda _name: None)
     monkeypatch.setattr(
         core, "__compiled__", SimpleNamespace(containing_dir=str(tmp_path)), raising=False
     )
 
     assert core.resolve_command("xz") == str(bundled)
+
+
+@pytest.mark.parametrize("name", ["dd", "xz"])
+def test_linux_disk_tools_are_resolved_only_from_path(monkeypatch, tmp_path, name):
+    import shutil
+    from types import SimpleNamespace
+
+    (tmp_path / name).touch(mode=0o755)
+    monkeypatch.setattr(core, "os", SimpleNamespace(name="posix"))
+    monkeypatch.setattr(core, "__compiled__", SimpleNamespace(containing_dir=str(tmp_path)), raising=False)
+    monkeypatch.setattr(shutil, "which", lambda _name: None)
+    assert core.resolve_command(name) is None
+    monkeypatch.setattr(shutil, "which", lambda requested: f"/usr/bin/{requested}")
+    assert core.resolve_command(name) == f"/usr/bin/{name}"

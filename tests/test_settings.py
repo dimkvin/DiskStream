@@ -1,7 +1,9 @@
 import os
+from types import SimpleNamespace
 
 import pytest
 
+from diskstream import settings as settings_module
 from diskstream.settings import Settings
 
 
@@ -48,13 +50,14 @@ def test_settings_accept_a_single_subdirectory(folder):
         Settings(folder)
 
 
-def test_custom_xz_must_be_an_executable_in_the_configured_directory(tmp_path):
+def test_legacy_windows_xz_must_be_an_executable_in_the_configured_directory(monkeypatch, tmp_path):
+    monkeypatch.setattr(settings_module, "os", SimpleNamespace(name="nt", access=os.access, X_OK=os.X_OK))
     settings = Settings("my tools")
     assert Settings().xz_path(tmp_path) is None
     with pytest.raises(ValueError, match="XZ не найден"):
         settings.xz_path(tmp_path)
     folder = tmp_path / "my tools"
     folder.mkdir()
-    executable = folder / ("xz.exe" if os.name == "nt" else "xz")
+    executable = folder / "xz.exe"
     executable.touch(mode=0o755)
     assert settings.xz_path(tmp_path) == executable.resolve()

@@ -230,6 +230,7 @@ class FramelessTitleBar(QWidget):
             "QToolButton:hover { background: #35495c; }"
         )
         layout.addWidget(self.settings_button)
+        self.settings_button.setVisible(os.name == "nt")
 
         self.close_button = QToolButton()
         self.close_button.setText("×")
@@ -968,11 +969,12 @@ class MainWindow(QMainWindow):
         self._validation_attempted = {"storage": False, "operation": False}
         self._storage_conflict_error: str | None = None
         self.settings_file = settings_path()
+        self.settings = Settings()
         settings_error = ""
         try:
-            self.settings = Settings.load(self.settings_file)
+            if os.name == "nt":
+                self.settings = Settings.load(self.settings_file)
         except (OSError, ValueError) as exc:
-            self.settings = Settings()
             settings_error = str(exc)
 
         central = QWidget()
@@ -1281,15 +1283,12 @@ class MainWindow(QMainWindow):
             self._log(f"Настройки не загружены: {settings_error}")
 
     def _open_settings(self):
-        if self.active_worker and self.active_worker.isRunning():
+        if os.name != "nt" or (self.active_worker and self.active_worker.isRunning()):
             return
         dialog = QDialog(self)
         dialog.setWindowTitle("Настройки DiskStream")
         layout = QVBoxLayout(dialog)
-        if os.name == "nt":
-            tool_settings = self._windows_tool_settings(dialog, layout)
-        else:
-            tool_settings = self._linux_xz_settings(dialog, layout)
+        tool_settings = self._windows_tool_settings(dialog, layout)
         save = FormCheckBox("Сохранять настройки в DiskStream.ini рядом с программой")
         save.setChecked(self.settings.persistent)
         layout.addWidget(save)
@@ -1312,33 +1311,6 @@ class MainWindow(QMainWindow):
 
         buttons.accepted.connect(apply_settings)
         dialog.exec()
-
-    def _linux_xz_settings(self, dialog: QDialog, layout: QVBoxLayout):
-        dialog.setMinimumWidth(560)
-        layout.addWidget(QLabel("Путь к XZ:"))
-        configured = self.settings.linux_xz_path
-        if configured is None and self.settings.xz_folder:
-            configured = str(self.settings_file.parent / self.settings.xz_folder / "xz")
-        path = QLineEdit(configured or "")
-        system_xz = resolve_command("xz")
-        path.setPlaceholderText(str(Path(system_xz).absolute()) if system_xz else "XZ не найден автоматически")
-        layout.addWidget(path)
-        controls = QHBoxLayout()
-        choose = QPushButton("Выбрать файл…")
-        reset = QPushButton("По умолчанию")
-        controls.addWidget(choose)
-        controls.addWidget(reset)
-        layout.addLayout(controls)
-
-        def select_xz():
-            selected, _ = QFileDialog.getOpenFileName(dialog, "Исполняемый файл XZ", path.text() or system_xz or "")
-            if selected:
-                path.setText(selected)
-                path.setCursorPosition(0)
-
-        choose.clicked.connect(select_xz)
-        reset.clicked.connect(path.clear)
-        return lambda persistent: replace(self.settings, persistent=persistent, linux_xz_path=path.text())
 
     def _windows_tool_settings(self, dialog: QDialog, layout: QVBoxLayout):
         dialog.setMinimumWidth(560)
@@ -1422,7 +1394,9 @@ class MainWindow(QMainWindow):
         custom = (settings or self.settings).xz_path(self.settings_file.parent)
         command = str(custom) if custom is not None else resolve_command("xz")
         if command is None:
-            raise DiskStreamError("Не найден XZ. Проверь установку или укажи XZ в настройках.")
+            if os.name == "nt":
+                raise DiskStreamError("Не найден XZ. Проверь установку или выбери папку с DD и XZ в настройках.")
+            raise DiskStreamError("Не найден системный XZ. Установи пакет xz-utils (или xz в твоём дистрибутиве).")
         return str(Path(command).absolute())
 
     def _storage_settings_changed(self, *_):
