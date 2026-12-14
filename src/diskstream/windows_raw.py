@@ -18,12 +18,7 @@ FILE_ATTRIBUTE_NORMAL: Final = 0x00000080
 INVALID_HANDLE_VALUE: Final = ctypes.c_void_p(-1).value
 
 
-def open_physical_drive_fd(path: str, *, write: bool = False) -> int:
-    """Open a validated PhysicalDrive path and return a CRT fd owning the handle."""
-    if os.name != "nt":
-        raise DiskStreamError("Прямое открытие PhysicalDrive доступно только в Windows.")
-    physical_drive_number(path)
-
+def _open_windows_fd(path: str, *, write: bool, share: int) -> int:
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     create_file = kernel32.CreateFileW
     create_file.argtypes = (
@@ -41,7 +36,7 @@ def open_physical_drive_fd(path: str, *, write: bool = False) -> int:
     handle = create_file(
         path,
         access,
-        FILE_SHARE_READ | FILE_SHARE_WRITE,
+        share,
         None,
         OPEN_EXISTING,
         FILE_ATTRIBUTE_NORMAL,
@@ -62,6 +57,19 @@ def open_physical_drive_fd(path: str, *, write: bool = False) -> int:
     except Exception:
         kernel32.CloseHandle(ctypes.c_void_p(handle))
         raise
+
+
+def open_physical_drive_fd(path: str, *, write: bool = False) -> int:
+    """Open a validated PhysicalDrive path and return a CRT fd owning the handle."""
+    if os.name != "nt":
+        raise DiskStreamError("Прямое открытие PhysicalDrive доступно только в Windows.")
+    physical_drive_number(path)
+    return _open_windows_fd(path, write=write, share=FILE_SHARE_READ | FILE_SHARE_WRITE)
+
+
+def open_locked_executable_fd(path: str) -> int:
+    """Hold the executable open without sharing write or delete access."""
+    return _open_windows_fd(path, write=False, share=FILE_SHARE_READ)
 
 
 def flush_physical_drive_fd(fd: int) -> None:

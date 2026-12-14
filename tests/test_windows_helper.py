@@ -1,9 +1,66 @@
+import hashlib
+import os
+
 import pytest
 
 from diskstream.core import Disk, DiskStreamError, Partition
 from diskstream.windows_helper import _volume_paths_for_disk
 from diskstream.windows_privileged import WindowsPrivilegedSession, _decode_frame
 
+
+@pytest.mark.parametrize(
+    ("same_digest", "approved", "client_waiting", "expected_error"),
+    [
+        (False, True, True, "изменился"),
+        (True, False, True, "отменён"),
+        (True, True, False, "больше не ожидается"),
+        (True, True, True, None),
+    ],
+)
+def test_external_dd_requires_matching_file_native_approval_and_live_client(
+    monkeypatch, tmp_path, same_digest, approved, client_waiting, expected_error,
+):
+    from diskstream import windows_helper
+
+    executable = tmp_path / "dd.exe"
+    executable.write_bytes(b"selected executable")
+    digest = hashlib.sha256(executable.read_bytes() if same_digest else b"old executable").hexdigest()
+    request = {"external_dd": {"path": str(executable), "sha256": digest}}
+    prompts = []
+    events = []
+    opened = []
+
+    class Connection:
+        def poll(self, _timeout):
+            return client_waiting
+
+    def open_executable(path):
+        fd = os.open(path, os.O_RDONLY)
+        opened.append(fd)
+        return fd
+
+    def confirm(path, sha256, _disk, _reading):
+        prompts.append((path, sha256))
+        return approved
+
+    monkeypatch.setattr(windows_helper, "open_locked_executable_fd", open_executable)
+    monkeypatch.setattr(windows_helper, "_confirm_external_dd", confirm)
+    monkeypatch.setattr(windows_helper, "_send_json", lambda _connection, **event: events.append(event))
+    monkeypatch.setattr(windows_helper, "_receive_frame", lambda _connection: (
+        "json", {"action": "start_external_dd", "token": events[-1]["token"]},
+    ))
+    operation = windows_helper._dd_for_operation(Connection(), request, None, reading=True)
+    if expected_error:
+        with pytest.raises(DiskStreamError, match=expected_error), operation:
+            pytest.fail("Запуск внешнего DD не должен быть разрешён")
+    else:
+        with operation as path:
+            assert path == str(executable.resolve())
+            assert os.fstat(opened[-1]).st_size == executable.stat().st_size
+    assert prompts == ([(executable.resolve(), digest)] if same_digest else [])
+    assert [event["event"] for event in events] == (["external_dd_approved"] if same_digest and approved else [])
+    with pytest.raises(OSError):
+        os.fstat(opened[-1])
 
 def _disk(partition: Partition) -> Disk:
     return Disk(

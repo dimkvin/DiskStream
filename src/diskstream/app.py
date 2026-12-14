@@ -3,10 +3,11 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, QRect, QSize, Qt, Signal, QThread, QTimer
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen, QPolygon
+from PySide6.QtCore import QPoint, QRect, Qt, Signal, QThread, QTimer
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QFontMetrics, QPainter, QPen, QPolygon
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -30,6 +31,9 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QSpinBox,
     QStackedWidget,
+    QStyle,
+    QStyleOptionButton,
+    QStyleOptionComboBox,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -54,11 +58,54 @@ from .core import (
 from .worker import OperationSpec, OperationWorker
 from .privileged import PrivilegedClient
 from .settings import Settings, settings_path
+from .windows_tools import dd_version, external_dd, xz_version
 
 
 from . import __display_name__
 
 APP_TITLE = __display_name__
+
+
+class FormComboBox(QComboBox):
+    """Draw a legible arrow independently of the platform Qt theme."""
+
+    def paintEvent(self, event):  # noqa: N802
+        super().paintEvent(event)
+        option = QStyleOptionComboBox()
+        self.initStyleOption(option)
+        arrow = self.style().subControlRect(
+            QStyle.ComplexControl.CC_ComboBox, option, QStyle.SubControl.SC_ComboBoxArrow, self,
+        ).center()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        color = "#c6d9e8" if self.isEnabled() else "#78838f"
+        painter.setPen(QPen(QColor(color), 2))
+        painter.drawPolyline(QPolygon([arrow + QPoint(-5, -2), arrow + QPoint(0, 3), arrow + QPoint(5, -2)]))
+
+
+class FormCheckBox(QCheckBox):
+    """Keep the empty box and check mark visible with dark form colors."""
+
+    def paintEvent(self, event):  # noqa: N802
+        super().paintEvent(event)
+        option = QStyleOptionButton()
+        self.initStyleOption(option)
+        rect = self.style().subElementRect(QStyle.SubElement.SE_CheckBoxIndicator, option, self)
+        checked = self.isChecked()
+        if not self.isEnabled():
+            border = "#626e7a"
+        elif self.hasFocus() or self.underMouse():
+            border = "#a6d7f7"
+        else:
+            border = "#8eb6d5" if checked else "#8296a8"
+        with QPainter(self) as painter:
+            painter.setPen(QColor(border))
+            painter.setBrush(QColor("#264960" if checked and self.isEnabled() else "#18232e"))
+            painter.drawRect(rect.adjusted(0, 0, -1, -1))
+            if checked:
+                center = rect.center()
+                painter.setPen(QPen(QColor("#f0f7ff" if self.isEnabled() else "#98a5b1"), 2))
+                painter.drawPolyline(QPolygon([center + QPoint(-4, 0), center + QPoint(-1, 3), center + QPoint(5, -3)]))
 
 
 class FormSection(QFrame):
@@ -95,20 +142,16 @@ class FormSection(QFrame):
     def set_status(self, status: str) -> None:
         status = status if status in self.STATUS_COLORS else "neutral"
         color = self.STATUS_COLORS[status]
-        border = {
-            "neutral": "#596879",
-            "valid": "#3d9464",
-            "invalid": "#b94b55",
-        }[status]
+        border = "#78424a" if status == "invalid" else "#303b47"
         self.setStyleSheet(
             "QFrame#primarySection {"
             f"border: 1px solid {border};"
-            "border-radius: 9px; background: #1b2530;"
+            "border-radius: 7px; background: #171e27;"
             "}"
         )
         self.header.setStyleSheet(
             f"color: {color}; background: transparent; border: 0; "
-            "padding: 3px 0; font-size: 17px; font-weight: 700;"
+            "padding: 3px 0; font-size: 19px; font-weight: 700;"
         )
 
 
@@ -138,16 +181,16 @@ class FramelessTitleBar(QWidget):
         self.info_panel.setFrameShape(QFrame.Shape.StyledPanel)
         self.info_panel.setFrameShadow(QFrame.Shadow.Plain)
         self.info_panel.setStyleSheet(
-            "QFrame#headerInfoPanel { background: #1b2530; border: 1px solid #465767; "
-            "border-radius: 8px; }"
+            "QFrame#headerInfoPanel { background: transparent; border: 0; }"
         )
         info_layout = QVBoxLayout(self.info_panel)
         info_layout.setContentsMargins(10, 5, 10, 5)
         info_layout.setSpacing(2)
 
-        self.description = QLabel("Потоковые образы дисков · dd → xz · локально / SSH / SMB")
+        self.description = QLabel("Образы дисков · локально, SSH или SMB")
         self.description.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        self.description.setStyleSheet("color: #aab7c4; font-size: 11px; background: transparent; border: 0;")
+        self.description.setWordWrap(True)
+        self.description.setStyleSheet("color: #aab7c4; font-size: 13px; background: transparent; border: 0;")
         info_layout.addWidget(self.description)
 
         privilege_row = QHBoxLayout()
@@ -157,18 +200,17 @@ class FramelessTitleBar(QWidget):
         self.privilege_status.setWordWrap(True)
         self.privilege_status.setMinimumHeight(22)
         self.privilege_status.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        self.privilege_status.setStyleSheet("color: #e0b35c; font-size: 11px; background: transparent; border: 0;")
+        self.set_privilege_color("#e0b35c")
         privilege_row.addWidget(self.privilege_status, 1)
         self.privilege_retry_button = QPushButton("Повторить запрос прав")
         self.privilege_retry_button.setVisible(False)
-        self.privilege_retry_button.setFixedHeight(25)
-        self.privilege_retry_button.setStyleSheet("font-size: 10px; padding: 3px 8px;")
+        self.privilege_retry_button.setStyleSheet("font-size: 13px; padding: 4px 8px;")
         privilege_row.addWidget(self.privilege_retry_button)
         info_layout.addLayout(privilege_row)
 
         self.windows_ssh_notice = QLabel("")
         self.windows_ssh_notice.setWordWrap(True)
-        self.windows_ssh_notice.setStyleSheet("color: #e0b35c; font-size: 10px; font-weight: 600; background: transparent; border: 0;")
+        self.windows_ssh_notice.setStyleSheet("color: #e0b35c; font-size: 13px; font-weight: 600; background: transparent; border: 0;")
         self.windows_ssh_notice.setVisible(False)
         info_layout.addWidget(self.windows_ssh_notice)
         layout.addWidget(self.info_panel, 1)
@@ -201,11 +243,26 @@ class FramelessTitleBar(QWidget):
         self.close_button.clicked.connect(window.close)
         layout.addWidget(self.close_button)
 
+    def set_privilege_color(self, color: str) -> None:
+        self.privilege_status.setStyleSheet(
+            f"color: {color}; font-size: 13px; background: transparent; border: 0;"
+        )
+
+    def mouseDoubleClickEvent(self, event):  # noqa: N802 - Qt API
+        if event.button() == Qt.MouseButton.LeftButton:
+            if self._window.isMaximized():
+                self._window.showNormal()
+            else:
+                self._window.showMaximized()
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
     def mousePressEvent(self, event):  # noqa: N802 - Qt API
         if event.button() == Qt.MouseButton.LeftButton:
             handle = self._window.windowHandle()
             self._system_move_started = bool(handle and handle.startSystemMove())
-            if not self._system_move_started:
+            if not self._system_move_started and not self._window.isMaximized():
                 self._drag_offset = (
                     event.globalPosition().toPoint() - self._window.frameGeometry().topLeft()
                 )
@@ -253,8 +310,9 @@ class DiskMapWidget(QWidget):
         self._drag_anchor = 0
         self._drag_start = 0
         self._drag_end = 1
-        self.setMinimumHeight(250)
-        self.setMaximumHeight(294)
+        self._hover_position: QPoint | None = None
+        self.setMinimumHeight(252)
+        self.setMaximumHeight(292)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setMouseTracking(True)
         self.setToolTip("Карта разделов — визуальная подсказка. Данные читаются и записываются только по выбранному диапазону LBA.")
@@ -296,7 +354,7 @@ class DiskMapWidget(QWidget):
         if not self.disk:
             return
         total = self.disk.sectors
-        length = max(1, int(sectors))
+        length = max(0, int(sectors))
         start = max(0, min(int(start_lba), total - 1))
         if self.write_locked_at_zero:
             start = 0
@@ -305,8 +363,8 @@ class DiskMapWidget(QWidget):
         self.update()
 
     def _bar_rect(self):
-        # Keep space for the heading, handles and all three legend rows.
-        height = max(64, self.height() - 186)
+        # Reserve space for two partition rows and the metadata below.
+        height = max(58, self.height() - 194)
         return QRect(26, 84, max(1, self.width() - 52), height)
 
     def _visual_segments(self):
@@ -439,8 +497,9 @@ class DiskMapWidget(QWidget):
         max_width: int = 300,
         height: int = 26,
         font_size: int = 11,
+        font_family: str = "Sans Serif",
     ) -> int:
-        font = QFont("Sans Serif", font_size, QFont.Weight.DemiBold)
+        font = QFont(font_family, font_size, QFont.Weight.DemiBold)
         metrics = QFontMetrics(font)
         marker_padding = 28 if marker_color is not None else 0
         width = min(max_width, max(64, metrics.horizontalAdvance(text) + 22 + marker_padding))
@@ -466,63 +525,93 @@ class DiskMapWidget(QWidget):
         return width
 
     def _draw_partition_legend(self, painter: QPainter, bar: QRect) -> None:
-        """Partition labels on the left; disk-table metadata in a right column."""
+        """Partition labels wrap above a full-width metadata row."""
         left = bar.left()
-        top = bar.bottom() + 13
-        meta_width = max(180, min(250, int(bar.width() * 0.31)))
-        meta_x = bar.right() - meta_width + 1
-        partition_right = meta_x - 12
-        partition_width = max(120, partition_right - left)
+        right = bar.right() + 1
+        gap = 8
         row_height = 30
         x = left
-        y = top
+        y = bar.bottom() + 11
         row = 0
-        partitions = list(self.disk.partitions) if self.disk else []
+        partitions = self.disk.partitions
         font = QFont("Sans Serif", 10, QFont.Weight.DemiBold)
         metrics = QFontMetrics(font)
 
         for index, part in enumerate(partitions):
-            fs = part.filesystem or part.label or "раздел"
-            detail = f"{part.name} · {fs} · {format_bytes(part.size_bytes)}"
-            width_hint = min(360, max(118, metrics.horizontalAdvance(detail) + 38))
-            if x > left and x + width_hint > partition_right:
-                row += 1
+            name = part.label or part.name
+            fs = part.filesystem or "без ФС"
+            detail = f"{name} · {fs} · {format_bytes(part.size_bytes)}"
+            width_hint = min(bar.width(), 360, max(118, metrics.horizontalAdvance(detail) + 50))
+            if row == 0 and x > left and x + width_hint > right:
+                row = 1
                 x = left
                 y += row_height
-            if row >= 2:
-                remaining = len(partitions) - index
+            remaining = len(partitions) - index
+            overflow = f"ещё {remaining}…"
+            overflow_width = max(64, metrics.horizontalAdvance(overflow) + 22)
+            reserve = gap + overflow_width if remaining > 1 else 0
+            if row == 1 and x + width_hint + reserve > right:
                 self._draw_chip(
-                    painter, left, y, f"ещё {remaining}…",
+                    painter, x, y, overflow,
                     foreground="#dce5ed", background="#394653",
-                    max_width=partition_width, height=26, font_size=10,
+                    max_width=right - x, height=26, font_size=10,
                 )
                 break
 
             color = self.PART_COLORS[index % len(self.PART_COLORS)]
             chip_width = self._draw_chip(
-                painter, x, y, detail, max_width=max(118, partition_right - x),
+                painter, x, y, detail, max_width=width_hint,
                 background="#263341", marker_color=color, height=26, font_size=10,
             )
-            x += chip_width + 7
+            x += chip_width + gap
 
-        table = (self.disk.partition_table or "").lower() if self.disk else ""
+        table = self.disk.partition_table.lower()
         if table == "gpt":
             metadata = [
-                ("MBR · LBA 0", "#d28b36"),
-                ("Primary GPT · LBA 1", "#e0a13c"),
-                ("Backup GPT · конец", "#e0a13c"),
+                ("Защитный MBR · LBA 0", "#d28b36", 0),
+                ("Основная GPT · LBA 1", "#e0a13c", 1),
+                ("Резервная GPT · конец диска", "#e0a13c", max(0, self.disk.sectors - 1)),
             ]
         elif table in {"dos", "msdos", "mbr"}:
-            metadata = [("MBR · таблица разделов", "#d28b36")]
+            metadata = [("MBR · таблица разделов", "#d28b36", 0)]
         else:
-            metadata = [(f"Таблица: {self.disk.partition_table or 'не определена'}", "#778391")]
+            metadata = [(f"Таблица: {self.disk.partition_table or 'не определена'}", "#778391", None)]
 
-        for index, (label, color) in enumerate(metadata):
+        if partitions:
+            y += row_height + 5
+        slot = (bar.width() - gap * (len(metadata) - 1)) // len(metadata)
+        for index, (label, color, lba) in enumerate(metadata):
+            if slot < 40:
+                break
+            width = min(slot, max(64, metrics.horizontalAdvance(label) + 50))
+            x = left + index * (slot + gap)
+            if index == 2:
+                x = right - width
+            island = QRect(x, y, width, 26)
+            hovered = self._hover_position is not None and island.contains(self._hover_position)
+            if lba is not None:
+                self._draw_metadata_link(painter, bar, island, lba, color, index, hovered)
             self._draw_chip(
-                painter, meta_x, top + index * 24, label,
-                foreground="#f1d8a8", background="#332b20", marker_color=color,
-                max_width=meta_width, height=22, font_size=10,
+                painter, x, y, label,
+                foreground="#ffe7bc" if hovered else "#e2cdab",
+                background="#51412d" if hovered else "#302b22",
+                marker_color=color, max_width=width, height=26, font_size=10,
             )
+
+    def _draw_metadata_link(self, painter, bar, island, lba, color, index, hovered):
+        source_x = min(bar.right(), max(bar.left(), int(self._lba_to_x(lba))))
+        rail = bar.right() + 10 if index == 2 else bar.left() - 12 + index * 5
+        edge = bar.bottom() + (5 if index == 1 else 2)
+        bend = max(edge, island.top() - (8 if index == 1 else 3))
+        center = island.center().x()
+        accent = QColor(color)
+        accent.setAlpha(220 if hovered else 90)
+        painter.setPen(QPen(accent, 2 if hovered else 1))
+        painter.drawPolyline(QPolygon([
+            QPoint(source_x, bar.bottom()), QPoint(source_x, edge), QPoint(rail, edge),
+            QPoint(rail, bend), QPoint(center, bend), QPoint(center, island.top()),
+        ]))
+        painter.fillRect(QRect(source_x - 1, bar.bottom() - 3, 3, 4), QColor(color))
 
     def paintEvent(self, event):  # noqa: N802 - Qt API
         painter = QPainter(self)
@@ -536,23 +625,28 @@ class DiskMapWidget(QWidget):
             painter.end()
             return
 
-        header_text = f"{self.disk.path} · {format_bytes(self.disk.size_bytes)}"
-        header_width = max(180, int(self.width() * 0.46))
+        name = self.disk.model or self.disk.name or "Физический диск"
+        header_text = f"Устройство: {name} · {format_bytes(self.disk.size_bytes)}"
+        available = self.width() - 32
+        range_width = int(available * 0.55)
         self._draw_chip(
             painter, 16, 10, header_text, foreground="#edf3f8",
-            background="#2b3948", max_width=header_width, font_size=12, height=32,
+            background="#2b3948", max_width=max(1, available - range_width - 12), font_size=12, height=32,
         )
-        right_text = f"LBA {self.start_lba:,} → {max(self.start_lba, self.end_lba_exclusive - 1):,}"
-        right_font = QFont("Sans Serif", 11, QFont.Weight.DemiBold)
-        right_width = min(max(180, int(self.width() * 0.43)), QFontMetrics(right_font).horizontalAdvance(right_text) + 24)
+        operation = "чтения" if self.mode == "read" else "записи"
+        has_range = self.end_lba_exclusive > self.start_lba
+        end_lba = max(self.start_lba, self.end_lba_exclusive - 1)
+        range_text = (
+            f"LBA {self.start_lba:,} – {end_lba:,}".replace(",", " ")
+            if has_range else "выберите образ"
+        )
+        fixed_font = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont).family()
         self._draw_chip(
-            painter, max(16, self.width() - right_width - 16), 10,
-            right_text, foreground="#c6d9e8", background="#263341",
-            max_width=right_width, font_size=11, height=32,
+            painter, self.width() - range_width - 16, 10,
+            f"Диапазон {operation}: {range_text}", foreground="#c6d9e8", background="#263341",
+            max_width=max(1, range_width), font_size=11, height=32, font_family=fixed_font,
         )
-        details = f"{self.disk.logical_sector_size} Б/сектор"
-        if self.disk.model:
-            details += f" · {self.disk.model}"
+        details = f"{self.disk.path} · {self.disk.logical_sector_size} Б/сектор"
         if self.disk.serial:
             details += f" · {self.disk.serial}"
         self._draw_chip(
@@ -630,20 +724,13 @@ class DiskMapWidget(QWidget):
                 painter.setFont(QFont("Sans Serif", 12, QFont.Weight.DemiBold))
                 painter.drawText(chip_rect.adjusted(6, 0, -6, 0), Qt.AlignmentFlag.AlignCenter, chip_text)
 
-        # GPT/MBR boundaries are metadata markers; the exact sector positions are
-        # represented in the legend below, independently from the visual scale.
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor("#e0a13c"))
-        painter.drawRoundedRect(int(bar.left()), int(bar.top()), 3, int(bar.height()), 1, 1)
-        if self.disk.partition_table.lower() == "gpt":
-            painter.drawRoundedRect(int(bar.right()) - 2, int(bar.top()), 3, int(bar.height()), 1, 1)
-
         # The range is a translucent wash, not an opaque frame over the partitions.
         visible_start = max(0, min(self.start_lba, total))
         visible_end = max(visible_start, min(self.end_lba_exclusive, total))
         sx1 = self._lba_to_x(visible_start)
         sx2 = self._lba_to_x(visible_end)
-        selection = QRect(int(sx1), bar.top(), max(1, int(sx2 - sx1)), bar.height())
+        selection_width = max(1, int(sx2 - sx1)) if has_range else 0
+        selection = QRect(int(sx1), bar.top(), selection_width, bar.height())
         if self.mode == "read":
             accent = QColor("#80c7ff")
             painter.setPen(Qt.PenStyle.NoPen)
@@ -656,11 +743,11 @@ class DiskMapWidget(QWidget):
 
         # Thin edge rails and small pointer handles sit above the map and barely enter it.
         painter.setPen(QPen(QColor(accent.red(), accent.green(), accent.blue(), 195), 2))
-        for marker_x in (sx1, sx2):
+        marker_positions = (sx1, sx2) if has_range else ()
+        for marker_x in marker_positions:
             painter.drawLine(int(marker_x), bar.top() + 4, int(marker_x), bar.bottom() - 3)
         painter.setPen(QPen(QColor("#f7fbff"), 1))
         painter.setBrush(QColor("#263b4e") if self.mode == "read" else QColor("#35414c"))
-        marker_positions = [sx1, sx2]
         for marker_x in marker_positions:
             triangle = QPolygon([
                 QPoint(int(marker_x) - 7, bar.top() - 8),
@@ -684,6 +771,8 @@ class DiskMapWidget(QWidget):
 
     def mousePressEvent(self, event):  # noqa: N802
         if not self.disk or event.button() != Qt.MouseButton.LeftButton:
+            return
+        if self.end_lba_exclusive <= self.start_lba:
             return
         x = event.position().x()
         y = event.position().y()
@@ -724,6 +813,15 @@ class DiskMapWidget(QWidget):
             return
         x = event.position().x()
         if not self._drag_mode:
+            position = event.position().toPoint()
+            bar = self._bar_rect()
+            hover = position if position.y() > bar.bottom() + 10 else None
+            if hover != self._hover_position:
+                self._hover_position = hover
+                self.update()
+            if not bar.adjusted(-10, -16, 10, 10).contains(position) or self.end_lba_exclusive <= self.start_lba:
+                self.unsetCursor()
+                return
             left_x = self._lba_to_x(self.start_lba)
             right_x = self._lba_to_x(self.end_lba_exclusive)
             if abs(x - left_x) <= 12 or abs(x - right_x) <= 12:
@@ -760,6 +858,11 @@ class DiskMapWidget(QWidget):
             self.end_lba_exclusive = start + length
         self.update()
         self.rangeChanged.emit(self.start_lba, self.end_lba_exclusive - 1)
+
+    def leaveEvent(self, event):  # noqa: N802
+        self._hover_position = None
+        self.update()
+        super().leaveEvent(event)
 
     def mouseReleaseEvent(self, event):  # noqa: N802
         self._drag_mode = None
@@ -873,9 +976,24 @@ class MainWindow(QMainWindow):
         self.privilege_timer.timeout.connect(self._update_privilege_status)
         if os.name == "nt":
             self.privilege_status.setText("UAC: подготовка доступа к физическим дискам…")
-            self.privilege_status.setStyleSheet("color: #e0b35c; font-size: 11px; background: transparent; border: 0;")
             self.privilege_retry_button.setVisible(False)
         self.privilege_timer.start()
+
+        self.mode_switch = QWidget()
+        mode_row = QHBoxLayout(self.mode_switch)
+        mode_row.setContentsMargins(0, 0, 0, 0)
+        self.read_button = QPushButton("Чтение")
+        self.write_button = QPushButton("Запись")
+        self.write_button.setObjectName("writeMode")
+        for button in (self.read_button, self.write_button):
+            button.setCheckable(True)
+            button.setMinimumHeight(44)
+            button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            button.setStyleSheet("font-size: 17px; font-weight: 700;")
+            mode_row.addWidget(button)
+        self.read_button.clicked.connect(lambda: self.set_mode("read"))
+        self.write_button.clicked.connect(lambda: self.set_mode("write"))
+        root.addWidget(self.mode_switch)
 
         self.forms_scroll = QScrollArea()
         self.forms_scroll.setObjectName("formsScroll")
@@ -901,7 +1019,7 @@ class MainWindow(QMainWindow):
         storage_type_label = QLabel("Тип хранилища:")
         storage_type_label.setFixedWidth(145)
         top_storage.addWidget(storage_type_label)
-        self.storage_kind = QComboBox()
+        self.storage_kind = FormComboBox()
         self.storage_kind.addItem("Локальная папка", "local")
         self.storage_kind.addItem("SSH-сервер", "ssh")
         self.storage_kind.addItem("SMB-сервер", "smb")
@@ -929,11 +1047,11 @@ class MainWindow(QMainWindow):
         image_row = QHBoxLayout()
         image_row.setContentsMargins(0, 0, 0, 0)
         image_row.setSpacing(8)
-        image_label = QLabel("Файл образа:")
-        image_label.setFixedWidth(145)
-        image_row.addWidget(image_label)
+        self.image_label = QLabel("Новый образ:")
+        self.image_label.setFixedWidth(145)
+        image_row.addWidget(self.image_label)
         self.image_selection_stack = QStackedWidget()
-        self.image_selection_stack.setFixedHeight(38)
+        self.image_selection_stack.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         image_row.addWidget(self.image_selection_stack, 1)
 
         read_image_page = QWidget()
@@ -950,7 +1068,7 @@ class MainWindow(QMainWindow):
         write_image_page = QWidget()
         write_image_row = QHBoxLayout(write_image_page)
         write_image_row.setContentsMargins(0, 0, 0, 0)
-        self.image_combo = QComboBox()
+        self.image_combo = FormComboBox()
         self.image_combo.setMinimumWidth(200)
         self.image_combo.currentIndexChanged.connect(self._image_selected)
         write_image_row.addWidget(self.image_combo, 1)
@@ -966,34 +1084,19 @@ class MainWindow(QMainWindow):
         forms_layout.addWidget(self.operation_group)
         forms_layout.addStretch(1)
         operation_layout = self.operation_group.content_layout
-        mode_row = QHBoxLayout()
-        self.read_button = QPushButton("ЧТЕНИЕ")
-        self.write_button = QPushButton("ЗАПИСЬ")
-        self.write_button.setObjectName("writeMode")
-        for button in (self.read_button, self.write_button):
-            button.setCheckable(True)
-            button.setMinimumHeight(46)
-            button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-            button.setStyleSheet("font-size: 17px; font-weight: 700;")
-        self.read_button.clicked.connect(lambda: self.set_mode("read"))
-        self.write_button.clicked.connect(lambda: self.set_mode("write"))
-        mode_row.addWidget(self.read_button)
-        mode_row.addWidget(self.write_button)
-        operation_layout.addLayout(mode_row)
-
         self.disk_map = DiskMapWidget()
         self.disk_map.rangeChanged.connect(self._map_range_changed)
 
         disk_row = QHBoxLayout()
         disk_row.addWidget(QLabel("Диск / блочное устройство:"))
-        self.disk_combo = QComboBox()
+        self.disk_combo = FormComboBox()
         self.disk_combo.setMinimumWidth(220)
         self.disk_combo.currentIndexChanged.connect(self._disk_changed)
         disk_row.addWidget(self.disk_combo, 1)
         self.refresh_disks_btn = QPushButton("Обновить диски")
         self.refresh_disks_btn.clicked.connect(self.refresh_disks)
         disk_row.addWidget(self.refresh_disks_btn)
-        self.show_loop_checkbox = QCheckBox("Показывать loop-устройства")
+        self.show_loop_checkbox = FormCheckBox("Показывать loop-устройства")
         self.show_loop_checkbox.setVisible(os.name != "nt")
         self.show_loop_checkbox.setToolTip(
             "Показывать /dev/loop* в списке. Linux создаёт такие устройства для Snap, "
@@ -1004,7 +1107,7 @@ class MainWindow(QMainWindow):
         operation_layout.addLayout(disk_row)
         operation_layout.addWidget(self.disk_map, 1)
 
-        self.clone_gpt_checkbox = QCheckBox("Резервная GPT в конце образа / диска")
+        self.clone_gpt_checkbox = FormCheckBox("Резервная GPT в конце образа / диска")
         self.clone_gpt_checkbox.setChecked(True)
         self.clone_gpt_checkbox.setToolTip(
             "ЧТЕНИЕ: работает при начале с LBA 0. Первичная GPT используется для создания резервной GPT "
@@ -1029,9 +1132,9 @@ class MainWindow(QMainWindow):
         disk_options.addWidget(self.show_loop_checkbox)
         operation_layout.addLayout(disk_options)
 
-        # A fixed-height stack keeps the map at exactly the same height in Read and Write.
+        # Size for both pages so switching modes does not move the map.
         self.mode_controls = QStackedWidget()
-        self.mode_controls.setFixedHeight(104)
+        self.mode_controls.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
         self.read_controls = QWidget()
         read_form = QGridLayout(self.read_controls)
@@ -1045,7 +1148,7 @@ class MainWindow(QMainWindow):
         self.read_end = QLineEdit("0")
         read_form.addWidget(self.read_end, 0, 3)
         read_form.addWidget(QLabel("Сжатие:"), 2, 0)
-        self.compression_combo = QComboBox()
+        self.compression_combo = FormComboBox()
         self.compression_combo.addItem("Быстрее · -1", 1)
         self.compression_combo.addItem("Баланс · -3", 3)
         self.compression_combo.addItem("Плотнее · -6", 6)
@@ -1054,7 +1157,7 @@ class MainWindow(QMainWindow):
         read_form.addWidget(self.compression_combo, 2, 1)
         self.read_hint = QLabel("Разделы на карте — только визуальные ориентиры; в чтении доступны обе границы диапазона.")
         self.read_hint.setWordWrap(True)
-        self.read_hint.setStyleSheet("color: #aab4bf;")
+        self.read_hint.setStyleSheet("color: #aab4bf; font-size: 13px;")
         read_form.addWidget(self.read_hint, 2, 2, 1, 2)
         read_form.setColumnStretch(1, 1)
         read_form.setColumnStretch(3, 1)
@@ -1070,7 +1173,7 @@ class MainWindow(QMainWindow):
         write_form.setContentsMargins(0, 3, 0, 3)
         write_form.setHorizontalSpacing(10)
         write_form.setVerticalSpacing(5)
-        self.lba0_checkbox = QCheckBox("Начало образа — LBA 0 (запись с начала диска)")
+        self.lba0_checkbox = FormCheckBox("Начало образа — LBA 0 (запись с начала диска)")
         self.lba0_checkbox.setChecked(True)
         self.lba0_checkbox.toggled.connect(self._lba0_toggled)
         write_form.addWidget(self.lba0_checkbox, 0, 0, 1, 4)
@@ -1085,7 +1188,7 @@ class MainWindow(QMainWindow):
         write_form.addWidget(self.write_end, 1, 3)
         self.write_hint = QLabel("При снятой галочке образ перемещается целиком; его длина фиксирована.")
         self.write_hint.setWordWrap(True)
-        self.write_hint.setStyleSheet("color: #aab4bf;")
+        self.write_hint.setStyleSheet("color: #aab4bf; font-size: 13px;")
         write_form.addWidget(self.write_hint, 2, 0, 1, 4)
         write_form.setColumnStretch(1, 1)
         write_form.setColumnStretch(3, 1)
@@ -1099,7 +1202,7 @@ class MainWindow(QMainWindow):
         root.addWidget(self.validation_notice)
 
         action_row = QHBoxLayout()
-        self.start_button = QPushButton("Выполнить")
+        self.start_button = QPushButton("Создать образ")
         self.start_button.setMinimumHeight(46)
         self.start_button.setStyleSheet("font-size: 16px; font-weight: 700;")
         self.start_button.clicked.connect(self.start_operation)
@@ -1127,7 +1230,7 @@ class MainWindow(QMainWindow):
         self.log_toggle_button.setMinimumHeight(30)
         self.log_toggle_button.setStyleSheet(
             "QToolButton { color: #aeb9c5; background: transparent; border: 0; "
-            "padding: 4px 8px; font-size: 12px; font-weight: 600; text-align: left; }"
+            "padding: 4px 8px; font-size: 13px; font-weight: 600; text-align: left; }"
             "QToolButton:hover { color: #e6edf3; background: #222c38; border-radius: 5px; }"
         )
         self.log_toggle_button.toggled.connect(self._toggle_log)
@@ -1150,10 +1253,9 @@ class MainWindow(QMainWindow):
         self._update_image_selection()
         if os.name == "nt" and not resolve_command("ssh"):
             self.windows_ssh_notice.setText(
-                "Для SSH-хранилища установите системный компонент Windows OpenSSH Client. "
-                "SSH не входит в папку vendor_tools и не поставляется с DiskStream."
+                "Для подключения по SSH включи «Клиент OpenSSH» в дополнительных компонентах Windows."
             )
-            self.windows_ssh_notice.setVisible(True)
+            self.windows_ssh_notice.setVisible(self.storage_kind.currentData() == "ssh")
         self._refresh_section_statuses()
         if settings_error:
             self._log(f"Настройки не загружены: {settings_error}")
@@ -1164,17 +1266,11 @@ class MainWindow(QMainWindow):
         dialog = QDialog(self)
         dialog.setWindowTitle("Настройки DiskStream")
         layout = QVBoxLayout(dialog)
-        layout.addWidget(QLabel("Подкаталог XZ рядом с программой:"))
-        folder = QLineEdit(self.settings.xz_folder)
-        folder.setPlaceholderText("Автоматический поиск")
-        layout.addWidget(folder)
-        notice = QLabel(
-            "Только для XZ, который запускается без повышения прав. "
-            "На привилегированный DD эта настройка не влияет."
-        )
-        notice.setWordWrap(True)
-        layout.addWidget(notice)
-        save = QCheckBox("Сохранять настройки в DiskStream.ini рядом с программой")
+        if os.name == "nt":
+            tool_settings = self._windows_tool_settings(dialog, layout)
+        else:
+            tool_settings = self._linux_xz_settings(dialog, layout)
+        save = FormCheckBox("Сохранять настройки в DiskStream.ini рядом с программой")
         save.setChecked(self.settings.persistent)
         layout.addWidget(save)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
@@ -1184,10 +1280,10 @@ class MainWindow(QMainWindow):
 
         def apply_settings():
             try:
-                updated = Settings(folder.text().strip(), save.isChecked())
+                updated = tool_settings(save.isChecked())
                 updated.xz_path(self.settings_file.parent)
                 updated.save(self.settings_file, self.settings)
-            except (OSError, ValueError) as exc:
+            except (DiskStreamError, OSError, ValueError) as exc:
                 QMessageBox.warning(dialog, "Настройки не сохранены", str(exc))
                 return
             self.settings = updated
@@ -1197,12 +1293,117 @@ class MainWindow(QMainWindow):
         buttons.accepted.connect(apply_settings)
         dialog.exec()
 
-    def _xz_command(self) -> str:
-        custom = self.settings.xz_path(self.settings_file.parent)
+    def _linux_xz_settings(self, dialog: QDialog, layout: QVBoxLayout):
+        dialog.setMinimumWidth(560)
+        layout.addWidget(QLabel("Путь к XZ:"))
+        configured = self.settings.linux_xz_path
+        if configured is None and self.settings.xz_folder:
+            configured = str(self.settings_file.parent / self.settings.xz_folder / "xz")
+        path = QLineEdit(configured or "")
+        system_xz = resolve_command("xz")
+        path.setPlaceholderText(str(Path(system_xz).absolute()) if system_xz else "XZ не найден автоматически")
+        layout.addWidget(path)
+        controls = QHBoxLayout()
+        choose = QPushButton("Выбрать файл…")
+        reset = QPushButton("По умолчанию")
+        controls.addWidget(choose)
+        controls.addWidget(reset)
+        layout.addLayout(controls)
+
+        def select_xz():
+            selected, _ = QFileDialog.getOpenFileName(dialog, "Исполняемый файл XZ", path.text() or system_xz or "")
+            if selected:
+                path.setText(selected)
+                path.setCursorPosition(0)
+
+        choose.clicked.connect(select_xz)
+        reset.clicked.connect(path.clear)
+        return lambda persistent: replace(self.settings, persistent=persistent, linux_xz_path=path.text())
+
+    def _windows_tool_settings(self, dialog: QDialog, layout: QVBoxLayout):
+        dialog.setMinimumWidth(560)
+        layout.addWidget(QLabel("Одна папка с dd.exe и xz.exe:"))
+        folder = QLineEdit(self.settings.windows_tools_folder)
+        folder.setReadOnly(True)
+        folder.setPlaceholderText("Программы DiskStream или системный XZ")
+        layout.addWidget(folder)
+        controls = QHBoxLayout()
+        choose = QPushButton("Выбрать папку…")
+        reset = QPushButton("По умолчанию")
+        controls.addWidget(choose)
+        controls.addWidget(reset)
+        layout.addLayout(controls)
+        versions = QLabel()
+        versions.setWordWrap(True)
+        versions.setTextFormat(Qt.TextFormat.PlainText)
+        versions.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        versions.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
+        layout.addWidget(versions)
+        notice = QLabel("Windows попросит подтвердить запуск внешнего DD с правами администратора перед каждой операцией.")
+        notice.setWordWrap(True)
+        layout.addWidget(notice)
+        legacy_xz = self.settings.xz_folder
+
+        def candidate(persistent=False):
+            return replace(self.settings, xz_folder=legacy_xz, persistent=persistent, windows_tools_folder=folder.text())
+
+        def show_versions():
+            lines = []
+            settings = candidate()
+            for name, label, version in (("dd", "DD", dd_version), ("xz", "XZ", xz_version)):
+                try:
+                    if name == "xz":
+                        path = Path(self._xz_command(settings))
+                    elif settings.windows_tools_folder:
+                        path = (Path(settings.windows_tools_folder) / "dd.exe").resolve()
+                    else:
+                        command = resolve_command("dd")
+                        if not command:
+                            raise DiskStreamError("dd.exe не найден")
+                        path = Path(command)
+                except (DiskStreamError, OSError, ValueError) as exc:
+                    lines.append(str(exc))
+                    continue
+                try:
+                    details = version(path)
+                except (DiskStreamError, OSError, ValueError) as exc:
+                    details = str(exc)
+                lines.append(f"Путь к {label}: {path}\n{details}")
+            versions.setText("\n\n".join(lines))
+            if dialog.isVisible():
+                dialog.adjustSize()
+
+        def select_folder():
+            selected = QFileDialog.getExistingDirectory(dialog, "Папка с DD и XZ", folder.text())
+            if selected:
+                folder.setText(str(Path(selected)))
+                folder.setCursorPosition(0)
+                show_versions()
+
+        def reset_folder():
+            nonlocal legacy_xz
+            legacy_xz = ""
+            folder.clear()
+            show_versions()
+
+        def validated_settings(persistent):
+            settings = candidate(persistent)
+            if settings.windows_tools_folder:
+                external_dd(settings.windows_tools_folder)
+                xz_version(settings.xz_path(self.settings_file.parent))
+            return settings
+
+        choose.clicked.connect(select_folder)
+        reset.clicked.connect(reset_folder)
+        show_versions()
+        return validated_settings
+
+    def _xz_command(self, settings: Settings | None = None) -> str:
+        custom = (settings or self.settings).xz_path(self.settings_file.parent)
         command = str(custom) if custom is not None else resolve_command("xz")
         if command is None:
-            raise DiskStreamError("Не найдена системная утилита: xz")
-        return command
+            raise DiskStreamError("Не найден XZ. Проверь установку или укажи XZ в настройках.")
+        return str(Path(command).absolute())
 
     def _storage_settings_changed(self, *_):
         self._storage_conflict_error = None
@@ -1324,42 +1525,29 @@ class MainWindow(QMainWindow):
         return True
 
     def _apply_styles(self):
-        self.setStyleSheet("""
-            QMainWindow, QWidget { background: #171e27; color: #e6edf3; font-size: 13px; }
+        window_style = """
+            QMainWindow, QWidget { background: #171e27; color: #e6edf3; font-size: 15px; }
+            QLabel, QCheckBox { background: transparent; }
             QWidget#sectionContent { background: transparent; border: 0; }
-            QLineEdit, QComboBox, QSpinBox, QPlainTextEdit {
-                color: #edf3f8; background-color: #101923;
-                border: 2px solid #53687c; border-radius: 6px;
-                padding: 4px 9px; min-height: 24px;
-                selection-background-color: #3478ad; selection-color: #ffffff;
+            QPushButton {
+                background: #263441; border: 1px solid #394655; border-left-width: 3px; border-radius: 4px;
+                padding: 6px 12px; min-height: 26px;
             }
-            QLineEdit:hover, QComboBox:hover, QSpinBox:hover, QPlainTextEdit:hover {
-                border-color: #8199ae;
-            }
-            QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QPlainTextEdit:focus {
-                border-color: #69b8f3; background-color: #142231;
-            }
-            QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QPlainTextEdit:disabled {
-                color: #8593a1; background-color: #1b242e; border-color: #3d4a57;
-            }
-            QComboBox::drop-down {
-                subcontrol-origin: padding; subcontrol-position: top right;
-                width: 30px; border-left: 1px solid #53687c;
-            }
-            QComboBox QAbstractItemView {
-                color: #edf3f8; background: #1b2530;
-                selection-background-color: #245c86; border: 1px solid #536577;
-            }
-            QPushButton { background: #2a3948; border: 1px solid #526172; border-radius: 6px; padding: 7px 12px; }
-            QPushButton:hover { background: #35495c; }
-            QPushButton:checked { background: #245c86; border: 2px solid #69b8f3; }
-            QPushButton#writeMode:checked { background: #633d27; border: 2px solid #f2a96f; }
+            QPushButton:hover { background: #304050; border-left-color: #69839a; }
+            QPushButton:checked { background: #254158; border-left-color: #72b8e9; }
+            QPushButton#writeMode:checked { background: #463529; border-left-color: #dfa16c; }
             QPushButton:disabled { color: #78838f; background: #222a33; }
+            QPushButton:focus { border-bottom-color: #8eb6d5; }
             QCheckBox { spacing: 8px; }
+            QCheckBox::indicator { width: 18px; height: 18px; }
+            QScrollBar:vertical { width: 11px; background: #1b2530; border-radius: 5px; }
+            QScrollBar::handle:vertical { background: #66798c; border-radius: 5px; min-height: 28px; }
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+            QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
             QProgressBar { border: 1px solid #4d5967; border-radius: 5px; text-align: center; background: #222c38; min-height: 20px; }
             QProgressBar::chunk { background: #368bca; border-radius: 4px; }
             QToolButton { text-align: left; }
-        """)
+        """
 
         # Apply the input palette directly to each editor as well as the window.
         # A stylesheet attached to the section content QWidget used to shadow
@@ -1367,28 +1555,30 @@ class MainWindow(QMainWindow):
         input_style = """
             QLineEdit, QComboBox, QSpinBox, QPlainTextEdit {
                 color: #edf3f8; background-color: #101923;
-                border: 2px solid #53687c; border-radius: 6px;
-                padding: 4px 9px; min-height: 24px;
+                border: 1px solid #394b5b; border-left-width: 3px; border-radius: 4px;
+                padding: 6px 9px; min-height: 28px;
                 selection-background-color: #3478ad; selection-color: #ffffff;
             }
             QLineEdit:hover, QComboBox:hover, QSpinBox:hover, QPlainTextEdit:hover {
-                border-color: #8199ae;
+                border-left-color: #69839a;
             }
             QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QPlainTextEdit:focus {
-                border-color: #69b8f3; background-color: #142231;
+                border-left-color: #86c7f5; background-color: #142231;
             }
             QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QPlainTextEdit:disabled {
                 color: #8593a1; background-color: #1b242e; border-color: #3d4a57;
             }
             QComboBox::drop-down {
                 subcontrol-origin: padding; subcontrol-position: top right;
-                width: 30px; border-left: 1px solid #53687c;
+                width: 30px;
             }
+            QComboBox::down-arrow { image: none; }
             QComboBox QAbstractItemView {
                 color: #edf3f8; background: #1b2530;
                 selection-background-color: #245c86; border: 1px solid #536577;
             }
         """
+        self.setStyleSheet(window_style + input_style)
         input_widgets = (
             *self.findChildren(QLineEdit),
             *self.findChildren(QComboBox),
@@ -1527,11 +1717,17 @@ class MainWindow(QMainWindow):
         kind = self.storage_kind.currentData()
         index = {"local": 0, "ssh": 1, "smb": 2}.get(kind, 0)
         self.storage_stack.setCurrentIndex(index)
-        # Local storage needs one compact row; network backends need more rows.
-        self.storage_stack.setFixedHeight({"local": 40, "ssh": 108, "smb": 108}.get(kind, 40))
+        self.windows_ssh_notice.setVisible(kind == "ssh" and bool(self.windows_ssh_notice.text()))
+        self._fit_storage_page()
         self._update_image_selection()
         self.refresh_images()
         self._refresh_section_statuses()
+
+    def _fit_storage_page(self):
+        layout = self.storage_stack.currentWidget().layout()
+        width = self.storage_stack.width()
+        height = layout.totalHeightForWidth(width) if layout.hasHeightForWidth() else layout.totalSizeHint().height()
+        self.storage_stack.setFixedHeight(max(42, height))
 
     def storage_directory(self) -> str:
         kind = self.storage_kind.currentData()
@@ -1725,7 +1921,7 @@ class MainWindow(QMainWindow):
 
     def test_ssh(self):
         if not resolve_command("ssh"):
-            QMessageBox.warning(self, "SSH-клиент не найден", "Установи OpenSSH Client в систему. DiskStream намеренно не ищет ssh.exe в vendor_tools.")
+            QMessageBox.warning(self, "SSH-клиент не найден", "Установи системный клиент OpenSSH и повтори.")
             return
         try:
             host, user, port, directory, _ = self._ssh_args()
@@ -1912,7 +2108,8 @@ class MainWindow(QMainWindow):
         self.mode_controls.setCurrentIndex(0 if is_read else 1)
         self.image_selection_stack.setCurrentIndex(0 if is_read else 1)
         self._update_image_selection()
-        self.start_button.setText("Выполнить")
+        self.start_button.setText("Создать образ" if is_read else "Записать образ на диск")
+        self.image_label.setText("Новый образ:" if is_read else "Готовый образ:")
         self.disk_map.set_mode(mode)
         if not is_read:
             self._update_write_range()
@@ -1974,7 +2171,7 @@ class MainWindow(QMainWindow):
         sectors = self.image_sectors
         if not sectors:
             self.write_end.setText("—")
-            self.disk_map.set_write_range(0, 1)
+            self.disk_map.set_write_range(0, 0)
             return
         try:
             start = 0 if self.lba0_checkbox.isChecked() else parse_lba(self.write_start.text(), "Начальный LBA")
@@ -2012,11 +2209,11 @@ class MainWindow(QMainWindow):
             self._privilege_prompt_started = True
             auth_name = "UAC" if os.name == "nt" else "Polkit"
             self.privilege_status.setText(f"Ожидается подтверждение {auth_name}…")
-            self.privilege_status.setStyleSheet("color: #e0b35c; font-size: 11px; background: transparent; border: 0;")
+            self.title_bar.set_privilege_color("#e0b35c")
             self.privilege_retry_button.setVisible(False)
         except Exception as exc:
             self.privilege_status.setText(str(exc))
-            self.privilege_status.setStyleSheet("color: #ff8e8e; font-size: 11px; background: transparent; border: 0;")
+            self.title_bar.set_privilege_color("#ff8e8e")
             self.privilege_retry_button.setVisible(True)
             self.start_button.setEnabled(False)
 
@@ -2025,23 +2222,23 @@ class MainWindow(QMainWindow):
         auth_name = "UAC" if os.name == "nt" else "Polkit"
         if state == "ready":
             self.privilege_status.setText(f"{auth_name}: доступ к дискам получен.")
-            self.privilege_status.setStyleSheet("color: #72d49b; font-size: 11px; background: transparent; border: 0;")
+            self.title_bar.set_privilege_color("#72d49b")
             self.privilege_retry_button.setVisible(False)
             if not (self.active_worker and self.active_worker.isRunning()):
                 self.start_button.setEnabled(True)
         elif state == "failed":
             self.privilege_status.setText(self.privileged_client.error or f"{auth_name}: помощник остановлен.")
-            self.privilege_status.setStyleSheet("color: #ff8e8e; font-size: 11px; background: transparent; border: 0;")
+            self.title_bar.set_privilege_color("#ff8e8e")
             self.privilege_retry_button.setVisible(True)
             self.start_button.setEnabled(False)
         elif state == "starting":
             self.privilege_status.setText(f"Ожидается графическое подтверждение {auth_name}…")
-            self.privilege_status.setStyleSheet("color: #e0b35c; font-size: 11px; background: transparent; border: 0;")
+            self.title_bar.set_privilege_color("#e0b35c")
             self.privilege_retry_button.setVisible(False)
             self.start_button.setEnabled(False)
         else:
             self.privilege_status.setText(f"{auth_name}: помощник не запущен.")
-            self.privilege_status.setStyleSheet("color: #e0b35c; font-size: 11px; background: transparent; border: 0;")
+            self.title_bar.set_privilege_color("#e0b35c")
             self.privilege_retry_button.setVisible(True)
             self.start_button.setEnabled(False)
 
@@ -2051,8 +2248,11 @@ class MainWindow(QMainWindow):
         if not self._validate_before_start():
             return
         try:
-            required_tools = ("dd",) if os.name == "nt" else ("dd", "lsblk")
-            require_commands(*required_tools)
+            custom_tools = self.settings.windows_tools_folder if os.name == "nt" else ""
+            if os.name != "nt":
+                require_commands("dd", "lsblk")
+            elif not custom_tools:
+                require_commands("dd")
             xz_command = self._xz_command()
             if not self.privileged_client.ready:
                 auth_name = "UAC" if os.name == "nt" else "Polkit"
@@ -2249,6 +2449,11 @@ class MainWindow(QMainWindow):
                 )
                 self._log(f"Подготовлена запись: {filename} → {disk.path}, начальный LBA {start}.")
 
+            if custom_tools:
+                path, digest, version = external_dd(custom_tools)
+                xz_version(Path(xz_command))
+                spec.external_dd = (str(path), digest)
+                self._log(f"Внешний DD: {path} · {version}. Подтверди запуск в отдельном окне Windows.")
             self._start_worker(spec)
         except Exception as exc:
             message = str(exc)
@@ -2264,6 +2469,7 @@ class MainWindow(QMainWindow):
         self.progress.setValue(0)
         self.start_button.setEnabled(False)
         self.cancel_button.setEnabled(True)
+        self.mode_switch.setEnabled(False)
         self.storage_group.setEnabled(False)
         self.operation_group.setEnabled(False)
         self.refresh_disks_btn.setEnabled(False)
@@ -2295,6 +2501,7 @@ class MainWindow(QMainWindow):
         message = worker.message
         self.start_button.setEnabled(self.privileged_client.ready)
         self.cancel_button.setEnabled(False)
+        self.mode_switch.setEnabled(True)
         self.storage_group.setEnabled(True)
         self.operation_group.setEnabled(True)
         self.refresh_disks_btn.setEnabled(True)
@@ -2320,6 +2527,8 @@ class MainWindow(QMainWindow):
 
     def resizeEvent(self, event):  # noqa: N802 - Qt API
         super().resizeEvent(event)
+        if hasattr(self, "storage_stack"):
+            self._fit_storage_page()
         if hasattr(self, "size_grip"):
             central = self.centralWidget()
             self.size_grip.move(
@@ -2340,23 +2549,6 @@ class MainWindow(QMainWindow):
         self.privilege_timer.stop()
         self.privileged_client.close()
         event.accept()
-
-    def fit_initial_geometry(self):
-        """Use the available screen space while preserving a useful, map-first layout."""
-        screen = self.screen() or QApplication.primaryScreen()
-        if screen is None:
-            return
-        available = screen.availableGeometry()
-        max_width = max(self.minimumWidth(), int(available.width() * 0.94))
-        max_height = max(self.minimumHeight(), int(available.height() * 0.97))
-        hint = self.sizeHint().expandedTo(QSize(1040, 700))
-        width = min(max(hint.width(), int(available.width() * 0.88)), max_width)
-        height = min(max(hint.height(), int(available.height() * 0.92)), max_height)
-        self.resize(width, height)
-        self.move(
-            available.x() + max(0, (available.width() - width) // 2),
-            available.y() + max(0, (available.height() - height) // 2),
-        )
 
 
 def main() -> int:
@@ -2379,8 +2571,7 @@ def main() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName(APP_TITLE)
     window = MainWindow()
-    window.show()
-    QTimer.singleShot(0, window.fit_initial_geometry)
+    window.showMaximized()
     # Запрашиваем root-сервис уже после показа окна. GUI остаётся обычным
     # пользовательским процессом — повышенные права получает только DD helper.
     QTimer.singleShot(350, window.start_privileged_service)

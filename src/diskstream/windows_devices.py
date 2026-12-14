@@ -230,8 +230,8 @@ def windows_dd_executable() -> str:
     executable = resolve_command("dd")
     if not executable:
         raise DiskStreamError(
-            "Не найден совместимый Windows dd.exe. Положи Chrysocome/RebootTools "
-            "dd.exe версии 0.6 beta 3 в vendor_tools рядом с DiskStream."
+            "Не найден совместимый DD для Windows. Проверь установку DiskStream "
+            "или выбери папку с RawWrite DD и XZ в настройках."
         )
     return executable
 

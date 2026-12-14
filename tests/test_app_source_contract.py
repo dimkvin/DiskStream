@@ -77,22 +77,6 @@ def test_disk_map_keeps_real_sector_coordinates_with_weighted_visual_segments():
     assert "(lba - begin)" in forward
 
 
-def test_gpt_metadata_uses_a_separate_right_hand_legend_column():
-    assert '"Primary GPT · LBA 1"' in SOURCE
-    assert '"Backup GPT · конец"' in SOURCE
-    assert '"MBR · LBA 0"' in SOURCE
-    widget = next(
-        node for node in TREE.body
-        if isinstance(node, ast.ClassDef) and node.name == "DiskMapWidget"
-    )
-    methods = {
-        node.name: node for node in widget.body if isinstance(node, ast.FunctionDef)
-    }
-    legend = ast.get_source_segment(SOURCE, methods["_draw_partition_legend"]) or ""
-    assert "meta_x = bar.right() - meta_width + 1" in legend
-    assert "partition_right = meta_x - 12" in legend
-
-
 def test_legend_color_markers_reserve_text_space_instead_of_covering_labels():
     widget = next(
         node for node in TREE.body
@@ -117,7 +101,7 @@ def test_primary_sections_have_large_bordered_headers():
     assert 'self.setObjectName("primarySection")' in section_source
     assert "QFrame.Shape.StyledPanel" in section_source
     assert "self.header = QLabel(title)" in section_source
-    assert 'font-size: 17px; font-weight: 700;' in section_source
+    assert 'font-size: 19px; font-weight: 700;' in section_source
 
 
 def test_description_and_privilege_state_share_a_bordered_header_panel():
@@ -167,21 +151,20 @@ def test_storage_image_selector_is_in_the_storage_group():
 def test_storage_form_uses_a_compact_height_for_local_directories():
     storage_changed = METHODS["_storage_changed"]
     text = ast.get_source_segment(SOURCE, storage_changed) or ""
-    assert 'self.storage_stack.setFixedHeight({"local": 40, "ssh": 108, "smb": 108}' in text
-    assert "self.storage_stack.setFixedHeight(122)" not in SOURCE
+    assert "self._fit_storage_page()" in text
     assert 'storage_type_label.setFixedWidth(145)' in SOURCE
     assert 'field_label.setFixedWidth(145)' in SOURCE
     assert 'image_label.setFixedWidth(145)' in SOURCE
 
 
-def test_text_inputs_have_high_contrast_borders_and_focus_state():
+def test_text_inputs_have_readable_foreground_and_local_focus_accent():
     styles = ast.get_source_segment(SOURCE, METHODS["_apply_styles"]) or ""
     assert "color: #edf3f8" in styles
     assert "background-color: #101923" in styles
     assert "border: 1px solid #536577" in styles
     assert "QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QPlainTextEdit:focus" in styles
-    assert "border-color: #69b8f3" in styles
-    assert "border: 2px solid #53687c" in styles
+    assert "border-left-color: #86c7f5" in styles
+    assert "border: 1px solid #394b5b" in styles
     assert "input_widget.setStyleSheet(input_style)" in styles
     assert "input_widget.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)" in styles
 
@@ -210,14 +193,15 @@ def test_close_button_is_large_again():
 
 def test_gui_preflight_does_not_require_blockdev_executable():
     start = ast.get_source_segment(SOURCE, METHODS["start_operation"]) or ""
-    assert 'required_tools = ("dd",) if os.name == "nt" else ("dd", "lsblk")' in start
+    assert 'require_commands("dd", "lsblk")' in start
+    assert 'elif not custom_tools:\n            ' in start
     assert "xz_command = self._xz_command()" in start
     assert "blockdev" not in start
 
 
 def test_gpt_checkbox_describes_automatic_range_extension_and_backup_relocation():
     assert 'self.clone_gpt_checkbox.setChecked(True)' in SOURCE
-    assert 'QCheckBox("Резервная GPT в конце образа / диска")' in SOURCE
+    assert 'FormCheckBox("Резервная GPT в конце образа / диска")' in SOURCE
     assert "DiskStream автоматически увеличит конец диапазона на нужное число секторов" in SOURCE
     assert "размер образа соответственно увеличится" in SOURCE
     assert "setWhatsThis(" in SOURCE
