@@ -4,7 +4,7 @@ import configparser
 import os
 import sys
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from pathlib import Path, PureWindowsPath
 from tempfile import NamedTemporaryFile
 
 
@@ -24,7 +24,6 @@ class Settings:
     xz_folder: str = ""
     persistent: bool = False
     windows_tools_folder: str = ""
-    linux_xz_path: str | None = None
 
     def __post_init__(self):
         if self.xz_folder in {".", ".."} or self.xz_folder.endswith((" ", ".")) or any(
@@ -36,11 +35,6 @@ class Settings:
             or any(ord(char) < 32 for char in self.windows_tools_folder)
         ):
             raise ValueError("Выбери папку программ по полному пути.")
-        if self.linux_xz_path and (
-            not PurePosixPath(self.linux_xz_path).is_absolute()
-            or any(ord(char) < 32 for char in self.linux_xz_path)
-        ):
-            raise ValueError("Укажи полный путь к исполняемому файлу XZ.")
 
     @classmethod
     def load(cls, path: Path) -> "Settings":
@@ -58,7 +52,6 @@ class Settings:
             config.get("DiskStream", "xz_folder", fallback=""),
             persistent=True,
             windows_tools_folder=config.get("DiskStream", "windows_tools_folder", fallback=""),
-            linux_xz_path=config.get("DiskStream", "linux_xz_path", fallback=None),
         )
 
     def save(self, path: Path, previous: "Settings") -> None:
@@ -73,8 +66,6 @@ class Settings:
         config["DiskStream"] = {"xz_folder": self.xz_folder}
         if self.windows_tools_folder:
             config["DiskStream"]["windows_tools_folder"] = self.windows_tools_folder
-        if self.linux_xz_path is not None:
-            config["DiskStream"]["linux_xz_path"] = self.linux_xz_path
         temporary = None
         try:
             with NamedTemporaryFile(
@@ -88,15 +79,12 @@ class Settings:
                 temporary.unlink(missing_ok=True)
 
     def xz_path(self, directory: Path) -> Path | None:
-        if os.name != "nt" and self.linux_xz_path is not None:
-            if not self.linux_xz_path:
-                return None
-            path = Path(self.linux_xz_path)
-        elif os.name == "nt" and self.windows_tools_folder:
+        if os.name != "nt":
+            return None
+        if self.windows_tools_folder:
             path = Path(self.windows_tools_folder) / "xz.exe"
         elif self.xz_folder:
-            name = "xz.exe" if os.name == "nt" else "xz"
-            path = directory / self.xz_folder / name
+            path = directory / self.xz_folder / "xz.exe"
         else:
             return None
         if not path.is_file() or not os.access(path, os.X_OK):

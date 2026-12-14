@@ -102,6 +102,8 @@ def resolve_command(command: str) -> str | None:
     import sys
 
     system = which(command)
+    if os.name != "nt" and command in {"dd", "xz"}:
+        return system
     # SSH is deliberately a system prerequisite, not a bundled executable.
     if command == "ssh":
         if system:
