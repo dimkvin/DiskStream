@@ -29,7 +29,7 @@ from .core import (
     verify_device_identity,
 )
 from .gpt import GPTNotFound, read_gpt_fd, relocate_gpt_fd, transform_read_stream
-from .windows_devices import build_windows_dd_command, physical_drive_number, windows_dd_executable
+from .windows_devices import build_windows_dd_command, choose_dd_block_size, physical_drive_number, windows_dd_executable
 from .windows_raw import open_locked_executable_fd, open_physical_drive_fd
 
 _FSCTL_LOCK_VOLUME = 0x00090018
@@ -462,6 +462,8 @@ def _run_write_locked(connection, request: dict, current: Disk, offset: int, byt
     stderr_thread = threading.Thread(target=_read_stderr, args=(process.stderr, stderr_result), daemon=True)
     stderr_thread.start()
     copied = 0
+    block_size = choose_dd_block_size(current.logical_sector_size, offset, byte_count)
+    pending = bytearray()
     try:
         _send_json(connection, event="started", action="write", byte_count=byte_count)
         assert process.stdin is not None
@@ -475,12 +477,7 @@ def _run_write_locked(connection, request: dict, current: Disk, offset: int, byt
                 raise DiskStreamError("Ожидался блок данных для записи на физический диск.")
             if not payload or copied + len(payload) > byte_count:
                 raise DiskStreamError("Поток записи превысил объявленный размер образа.")
-            view = memoryview(payload)
-            while view:
-                written = process.stdin.write(view)
-                if written is None or written <= 0:
-                    raise BrokenPipeError("dd.exe закрыл поток записи.")
-                view = view[written:]
+            _write_dd_blocks(process.stdin, pending, payload, block_size)
             copied += len(payload)
         frame_type, _ = _receive_frame(connection)
         if frame_type != "eof":
@@ -517,6 +514,11 @@ def _run_write_locked(connection, request: dict, current: Disk, offset: int, byt
         finally:
             os.close(fd)
         _send_json(connection, event="done", ok=True, byte_count=copied)
+    except BrokenPipeError as error:
+        _stop_dd(process)
+        stderr_thread.join(timeout=3)
+        details = f"\n{stderr_result[0]}" if stderr_result and stderr_result[0] else ""
+        raise DiskStreamError(f"dd.exe закрыл поток записи.{details}") from error
     except Exception:
         _stop_dd(process)
         if stderr_thread.is_alive():
@@ -524,6 +526,20 @@ def _run_write_locked(connection, request: dict, current: Disk, offset: int, byt
         raise
     finally:
         _ACTIVE_PROCESS = None
+
+
+def _write_dd_blocks(stream, pending: bytearray, payload: bytes, block_size: int) -> None:
+    """Deliver complete records; Windows dd counts short pipe reads as records."""
+    pending.extend(payload)
+    complete_bytes = len(pending) // block_size * block_size
+    if not complete_bytes:
+        return
+    with memoryview(pending) as data:
+        for offset in range(0, complete_bytes, block_size):
+            written = stream.write(data[offset:offset + block_size])
+            if written != block_size:
+                raise BrokenPipeError("dd.exe не получил полный блок записи.")
+    del pending[:complete_bytes]
 
 
 
