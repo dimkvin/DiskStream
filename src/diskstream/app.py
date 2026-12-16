@@ -61,9 +61,10 @@ from .settings import Settings, settings_path
 from .windows_tools import dd_version, external_dd, xz_version
 
 
-from . import __display_name__
+from . import __display_name__, __version__
 
 APP_TITLE = __display_name__
+WINDOW_TITLE = f"{APP_TITLE} {__version__}"
 
 
 class FormComboBox(QComboBox):
@@ -173,7 +174,7 @@ class FramelessTitleBar(QWidget):
         layout.setContentsMargins(2, 0, 0, 0)
         layout.setSpacing(12)
 
-        title = QLabel(APP_TITLE)
+        title = QLabel(WINDOW_TITLE)
         title.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         title.setMinimumWidth(150)
         title.setStyleSheet("font-size: 23px; font-weight: 700; background: transparent;")
@@ -950,7 +951,7 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
-        self.setWindowTitle(APP_TITLE)
+        self.setWindowTitle(WINDOW_TITLE)
         self.resize(1120, 800)
         self.setMinimumSize(780, 590)
         self.disks: list[Disk] = []
@@ -2566,6 +2567,7 @@ def main() -> int:
     QApplication.setDesktopFileName("diskstream")
     app = QApplication(sys.argv)
     app.setApplicationName(APP_TITLE)
+    app.setApplicationVersion(__version__)
     window = MainWindow()
     window.showMaximized()
     # Запрашиваем root-сервис уже после показа окна. GUI остаётся обычным
