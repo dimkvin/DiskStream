@@ -1,6 +1,6 @@
 [project]
 name = "diskstream"
-version = "0.3.0"
+version = "1.0.0"
 description = "Потоковое резервирование и восстановление диапазонов физических дисков"
 readme = "README.md"
 requires-python = ">=3.11"
