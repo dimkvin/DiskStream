@@ -189,6 +189,47 @@ def test_onefile_uac_helper_uses_original_exe_from_argv_when_compiled_path_missi
     assert working_directory == str(tmp_path)
 
 
+def test_source_uac_helper_uses_base_python_instead_of_venv_launcher(tmp_path, monkeypatch):
+    import sys
+    from pathlib import Path
+
+    base_python = tmp_path / "python.exe"
+    monkeypatch.setattr(sys, "executable", str(tmp_path / ".venv" / "Scripts" / "python.exe"))
+    monkeypatch.setattr(sys, "_base_executable", str(base_python))
+    monkeypatch.setattr(sys, "argv", ["diskstream"])
+    session = WindowsPrivilegedSession()
+    session._pipe_name = r"\\.\pipe\DiskStream-test"
+    session._auth_key = b"x" * 32
+
+    target, arguments, _ = session._helper_target()
+
+    assert target == str(base_python)
+    assert Path(arguments[0]).name == "diskstream-windows.py"
+
+
+def test_dd_write_coalesces_short_pipe_frames_into_full_records():
+    from diskstream.windows_helper import _write_dd_blocks
+
+    class FakeStream:
+        def __init__(self):
+            self.writes = []
+
+        def write(self, data):
+            self.writes.append(bytes(data))
+            return len(data)
+
+    pending = bytearray()
+    stream = FakeStream()
+    _write_dd_blocks(stream, pending, b"abc", 4)
+    assert stream.writes == []
+    _write_dd_blocks(stream, pending, b"defghij", 4)
+    assert stream.writes == [b"abcd", b"efgh"]
+    assert pending == b"ij"
+    _write_dd_blocks(stream, pending, b"kl", 4)
+    assert stream.writes == [b"abcd", b"efgh", b"ijkl"]
+    assert pending == b""
+
+
 def test_windows_helper_rejects_a_pipe_owned_by_another_gui_process(monkeypatch):
     import diskstream.windows_helper as module
 

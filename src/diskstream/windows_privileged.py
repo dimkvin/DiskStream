@@ -184,7 +184,9 @@ class WindowsPrivilegedSession:
         if compiled is not None or (sys.argv and str(sys.argv[0]).lower().endswith(".exe")):
             raise DiskStreamError("Не найден исполняемый файл DiskStream для UAC-помощника Nuitka.")
 
-        executable = str(Path(sys.executable).absolute())
+        # A Windows venv launcher spawns the actual interpreter as a child.
+        # Launch it directly so the pipe peer is the process returned by UAC.
+        executable = str(Path(getattr(sys, "_base_executable", None) or sys.executable).absolute())
         project_root = Path(__file__).resolve().parents[2]
         helper_script = project_root / "tools" / "diskstream-windows.py"
         if not helper_script.is_file():
