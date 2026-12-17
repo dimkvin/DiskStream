@@ -49,6 +49,7 @@ class OperationSpec:
     xz_command: str = ""
     external_dd: tuple[str, str] | None = None
     linux_source: LinuxSSHSource | None = None
+    freeze_source: bool = False
 
 
 class OperationWorker(QThread):
@@ -259,7 +260,9 @@ class OperationWorker(QThread):
             return
         if source.password:
             copied = 0
-            shell = source.disk_read_shell(self.spec.disk_path, sudo_password=True)
+            shell = source.disk_read_shell(
+                self.spec.disk_path, sudo_password=True, freeze=self.spec.freeze_source,
+            )
             with closing(source.password_stream(shell, self._cancel, stdin_secret=source.password)) as stream:
                 for chunk in stream:
                     if copied + len(chunk) > byte_count:
@@ -276,7 +279,7 @@ class OperationWorker(QThread):
                 if self._cancel.is_set():
                     raise DiskStreamError("Чтение отменено.")
                 process = subprocess.Popen(
-                    source.read_command(self.spec.disk_path), stdin=subprocess.DEVNULL,
+                    source.read_command(self.spec.disk_path, freeze=self.spec.freeze_source), stdin=subprocess.DEVNULL,
                     stdout=subprocess.PIPE, stderr=errors, bufsize=0, creationflags=self._creationflags,
                 )
                 self._processes.append(process)

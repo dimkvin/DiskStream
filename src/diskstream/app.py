@@ -7,10 +7,9 @@ from dataclasses import replace
 from pathlib import Path
 
 from PySide6.QtCore import QPoint, QRect, QRectF, Qt, Signal, QThread, QTimer
-from PySide6.QtGui import QBrush, QColor, QFont, QFontDatabase, QFontMetrics, QPainter, QPen, QPolygon
+from PySide6.QtGui import QBrush, QColor, QFont, QFontDatabase, QFontMetrics, QIntValidator, QPainter, QPen, QPolygon
 from PySide6.QtWidgets import (
     QApplication,
-    QAbstractSpinBox,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -30,7 +29,6 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSizeGrip,
     QSizePolicy,
-    QSpinBox,
     QStackedWidget,
     QStyle,
     QStyleOptionButton,
@@ -229,7 +227,7 @@ class FramelessTitleBar(QWidget):
         self.settings_button.setFixedSize(44, 44)
         self.settings_button.setStyleSheet(
             "QToolButton { color: #cbd5df; font-size: 23px; border: 0; border-radius: 7px; "
-            "background: transparent; padding: 0; }"
+            "background: transparent; padding: 0 0 1px 0; }"
             "QToolButton:hover { color: #ffffff; background: #35495c; }"
         )
         layout.addWidget(self.settings_button)
@@ -1149,11 +1147,10 @@ class MainWindow(QMainWindow):
         self.source_user.setPlaceholderText("Пользователь (необязательно)")
         source_fields.addWidget(QLabel("Пользователь:"), 1, 0)
         source_fields.addWidget(self.source_user, 1, 1)
-        self.source_port = QSpinBox()
-        self.source_port.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
+        self.source_port = QLineEdit("22")
+        self.source_port.setValidator(QIntValidator(1, 65535, self))
         self.source_port.setFixedWidth(100)
-        self.source_port.setRange(1, 65535)
-        self.source_port.setValue(22)
+        self.source_port.setPlaceholderText("22")
         source_fields.addWidget(QLabel("SSH-порт:"), 0, 2)
         source_fields.addWidget(self.source_port, 0, 3)
         self.source_password = QLineEdit()
@@ -1162,6 +1159,12 @@ class MainWindow(QMainWindow):
         self.source_password.setToolTip("Пароль SSH не сохраняется. Ключ хоста проверяется по known_hosts.")
         source_fields.addWidget(QLabel("Пароль SSH:"), 1, 2)
         source_fields.addWidget(self.source_password, 1, 3, 1, 2)
+        self.source_freeze = QCheckBox("Заморозить ФС на время чтения (fsfreeze)")
+        self.source_freeze.setToolTip(
+            "Временно замораживает запись на смонтированные файловые системы источника на время чтения "
+            "и размораживает после. Нужен sudo (пароль SSH или sudo без пароля) и util-linux с fsfreeze."
+        )
+        source_fields.addWidget(self.source_freeze, 2, 1, 1, 4)
         source_fields.setColumnStretch(1, 2)
         source_fields.setColumnStretch(4, 1)
         self.source_fields.hide()
@@ -1342,7 +1345,7 @@ class MainWindow(QMainWindow):
 
         self.local_page[1].textChanged.connect(self._storage_settings_changed)
         self.read_source.currentIndexChanged.connect(self._source_mode_changed)
-        for endpoint_changed in (self.source_host.textChanged, self.source_user.textChanged, self.source_port.valueChanged):
+        for endpoint_changed in (self.source_host.textChanged, self.source_user.textChanged, self.source_port.textChanged):
             endpoint_changed.connect(self.source_password.clear)
             endpoint_changed.connect(self._source_address_changed)
         self.source_password.textChanged.connect(self._source_address_changed)
@@ -1534,8 +1537,11 @@ class MainWindow(QMainWindow):
         return None
 
     def _operation_validation_error(self) -> str | None:
-        if self._using_linux_source() and self.scanned_source != self._linux_source():
-            return "Укажите адрес источника и нажмите «Найти диски по SSH»."
+        if self._using_linux_source():
+            if not 1 <= self._linux_source().port <= 65535:
+                return "Некорректный SSH-порт (1–65535)."
+            if self.scanned_source != self._linux_source():
+                return "Укажите адрес источника и нажмите «Найти диски по SSH»."
         disk = self.current_disk()
         if not disk:
             return "Сначала выберите диск или блочное устройство."
@@ -1663,7 +1669,6 @@ class MainWindow(QMainWindow):
         input_widgets = (
             *self.findChildren(QLineEdit),
             *self.findChildren(QComboBox),
-            *self.findChildren(QSpinBox),
             *self.findChildren(QPlainTextEdit),
         )
         for input_widget in input_widgets:
@@ -1740,9 +1745,9 @@ class MainWindow(QMainWindow):
         self.ssh_host.setPlaceholderText("backup.example.net или IP")
         self.ssh_user = QLineEdit()
         self.ssh_user.setPlaceholderText("пользователь")
-        self.ssh_port = QSpinBox()
-        self.ssh_port.setRange(1, 65535)
-        self.ssh_port.setValue(22)
+        self.ssh_port = QLineEdit("22")
+        self.ssh_port.setValidator(QIntValidator(1, 65535, self))
+        self.ssh_port.setFixedWidth(70)
         self.ssh_directory = QLineEdit("/backup")
         self.ssh_directory.setPlaceholderText("/путь/к/каталогу")
         layout.addWidget(QLabel("Хост:"), 0, 0)
@@ -1762,7 +1767,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.ssh_status, 2, 0, 1, 6)
         self.ssh_host.textChanged.connect(self._ssh_settings_changed)
         self.ssh_user.textChanged.connect(self._ssh_settings_changed)
-        self.ssh_port.valueChanged.connect(self._ssh_settings_changed)
+        self.ssh_port.textChanged.connect(self._ssh_settings_changed)
         self.ssh_directory.textChanged.connect(self._ssh_settings_changed)
         return page
 
@@ -1993,10 +1998,12 @@ class MainWindow(QMainWindow):
     def _ssh_args(self):
         host = self.ssh_host.text().strip()
         user = self.ssh_user.text().strip()
-        port = self.ssh_port.value()
+        port = int(self.ssh_port.text()) if self.ssh_port.text().isdigit() else 0
         directory = self.ssh_directory.text().strip()
         if not host or not directory:
             raise DiskStreamError("Для SSH укажи хост и каталог.")
+        if not 1 <= port <= 65535:
+            raise DiskStreamError("Некорректный SSH-порт (1–65535).")
         target = ssh_target(host, user)
         return host, user, port, directory, target
 
@@ -2118,9 +2125,10 @@ class MainWindow(QMainWindow):
         return self.read_button.isChecked() and self.read_source.currentData() == "linux-ssh"
 
     def _linux_source(self) -> LinuxSSHSource:
+        port = int(self.source_port.text()) if self.source_port.text().isdigit() else 0
         return LinuxSSHSource(
             self.source_host.text().strip(), self.source_user.text().strip(),
-            self.source_port.value(), self.source_password.text(),
+            port, self.source_password.text(),
         )
 
     def _source_address_changed(self, *_):
@@ -2164,6 +2172,9 @@ class MainWindow(QMainWindow):
                 source.target
             except DiskStreamError as error:
                 self.validation_notice.setText(str(error))
+                return
+            if not 1 <= source.port <= 65535:
+                self.validation_notice.setText("Некорректный SSH-порт (1–65535).")
                 return
             self.scanned_source = None
             self._set_disks([])
@@ -2508,11 +2519,21 @@ class MainWindow(QMainWindow):
                     details = "\n".join(points)
                     if source is not None:
                         details = f"Источник: {source.target}, {disk.path}.\n{details}\n\nХранилище должно быть вне исходного диска."
+                    if source is not None and self.source_freeze.isChecked():
+                        warning = (
+                            "\n\nНа время чтения файловые системы источника будут заморожены через fsfreeze. "
+                            "Если чтение прервётся, разморозка выполнится при завершении команды; "
+                            "при обрыве связи плату может потребоваться перезагрузить."
+                        )
+                    else:
+                        warning = (
+                            "\n\nПоблочное чтение работающего диска может дать несогласованный образ. "
+                            "Продолжить только для экспериментального снимка?"
+                        )
                     answer = QMessageBox.warning(
                         self,
                         "Диск используется системой",
-                        details
-                        + "\n\nПоблочное чтение работающего диска может дать несогласованный образ. Продолжить только для экспериментального снимка?",
+                        details + warning,
                         QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                         QMessageBox.StandardButton.No,
                     )
@@ -2538,6 +2559,7 @@ class MainWindow(QMainWindow):
                     clone_gpt=clone_gpt,
                     xz_command=xz_command,
                     linux_source=source,
+                    freeze_source=self.source_freeze.isChecked() if source is not None else False,
                 )
                 self._log(f"Подготовлено чтение: {disk.path}, LBA {start}–{end}.")
             else:
