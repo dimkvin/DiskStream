@@ -239,16 +239,19 @@ def _active_swap_backing() -> dict[str, set[str]]:
     return result
 
 
+LINUX_DISK_COLUMNS = (
+    "NAME,PATH,SIZE,TYPE,MODEL,PTTYPE,LOG-SEC,PHY-SEC,START,"
+    "PARTLABEL,PARTTYPE,FSTYPE,MOUNTPOINTS,RO,RM,TRAN,MAJ:MIN,SERIAL,WWN"
+)
+
+
 def enumerate_disks(*, include_loop: bool = False) -> list[Disk]:
     if os.name == "nt":
         from .windows_devices import enumerate_windows_disks
 
         return enumerate_windows_disks()
     require_commands("lsblk")
-    columns = (
-        "NAME,PATH,SIZE,TYPE,MODEL,PTTYPE,LOG-SEC,PHY-SEC,START,"
-        "PARTLABEL,PARTTYPE,FSTYPE,MOUNTPOINTS,RO,RM,TRAN,MAJ:MIN,SERIAL,WWN"
-    )
+    columns = LINUX_DISK_COLUMNS
     column_variants = [
         columns,
         columns.replace("MOUNTPOINTS", "MOUNTPOINT"),
@@ -268,14 +271,24 @@ def enumerate_disks(*, include_loop: bool = False) -> list[Disk]:
             break
     if proc is None or proc.returncode != 0:
         raise DiskStreamError((proc.stderr.strip() if proc else "") or "Не удалось получить список дисков (lsblk).")
+    return parse_linux_disks(
+        proc.stdout, include_loop=include_loop,
+        active_swaps=_active_swap_paths(), swap_backing=_active_swap_backing(),
+    )
+
+
+def parse_linux_disks(
+    payload: str, *, include_loop: bool = False, active_swaps: set[str] | None = None,
+    swap_backing: dict[str, set[str]] | None = None,
+) -> list[Disk]:
     try:
-        tree = json.loads(proc.stdout).get("blockdevices", [])
-    except json.JSONDecodeError as exc:
+        tree = json.loads(payload)["blockdevices"]
+        if not isinstance(tree, list):
+            raise TypeError("blockdevices должен быть списком")
+    except (json.JSONDecodeError, KeyError, TypeError) as exc:
         raise DiskStreamError(f"Некорректный ответ lsblk: {exc}") from exc
 
     result: list[Disk] = []
-    active_swaps = _active_swap_paths()
-    swap_backing = _active_swap_backing()
     allowed_types = {"disk", "loop"} if include_loop else {"disk"}
     for node in tree:
         if node.get("type") not in allowed_types:
@@ -311,7 +324,7 @@ def enumerate_disks(*, include_loop: bool = False) -> list[Disk]:
                     label=str(child.get("partlabel") or child.get("label") or ""),
                     part_type=str(child.get("parttype") or ""),
                     mountpoints=_descendant_mountpoints(child),
-                    active_swap=any(
+                    active_swap=bool(active_swaps) and any(
                         os.path.realpath(str(desc.get("path") or f"/dev/{desc.get('name', '')}")) in active_swaps
                         for desc in _descendant_nodes(child)
                     ),
@@ -336,7 +349,7 @@ def enumerate_disks(*, include_loop: bool = False) -> list[Disk]:
                 partitions=tuple(sorted(parts, key=lambda p: p.start_lba)),
                 mountpoints=_mountpoints(node),
                 active_swap_paths=tuple(
-                    swap for swap, backing in swap_backing.items()
+                    swap for swap, backing in (swap_backing or {}).items()
                     if os.path.realpath(path) in backing
                 ),
             )

@@ -57,6 +57,7 @@ from .core import (
 )
 from .worker import OperationSpec, OperationWorker
 from .privileged import PrivilegedClient
+from .remote_linux import LinuxSSHSource
 from .settings import Settings, settings_path
 from .windows_tools import dd_version, external_dd, xz_version
 
@@ -310,6 +311,7 @@ class DiskMapWidget(QWidget):
         self.start_lba = 0
         self.end_lba_exclusive = 1
         self.write_locked_at_zero = False
+        self.read_locked = False
         self._drag_mode: str | None = None
         self._drag_anchor = 0
         self._drag_start = 0
@@ -784,6 +786,8 @@ class DiskMapWidget(QWidget):
     def mousePressEvent(self, event):  # noqa: N802
         if not self.disk or event.button() != Qt.MouseButton.LeftButton:
             return
+        if self.mode == "read" and self.read_locked:
+            return
         if self.end_lba_exclusive <= self.start_lba:
             return
         x = event.position().x()
@@ -839,6 +843,7 @@ class DiskMapWidget(QWidget):
                 not bar.adjusted(-10, -16, 10, 10).contains(position)
                 or self.end_lba_exclusive <= self.start_lba
                 or (self.mode == "write" and self.write_locked_at_zero)
+                or (self.mode == "read" and self.read_locked)
             ):
                 self.unsetCursor()
                 return
@@ -947,6 +952,20 @@ class SmbWorker(QThread):
             self.password = ""
 
 
+class SourceDiskScan(QThread):
+    def __init__(self, source: LinuxSSHSource, parent=None):
+        super().__init__(parent)
+        self.source = source
+        self.disks: list[Disk] = []
+        self.error = ""
+
+    def run(self):
+        try:
+            self.disks = self.source.disks()
+        except Exception as error:
+            self.error = str(error)
+
+
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -956,6 +975,8 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(780, 590)
         self.disks: list[Disk] = []
         self.active_worker: OperationWorker | None = None
+        self.source_scan: SourceDiskScan | None = None
+        self.scanned_source: LinuxSSHSource | None = None
         self.privileged_client = PrivilegedClient()
         self._privilege_prompt_started = False
         self.ssh_test_worker: SshTestWorker | None = None
@@ -1105,6 +1126,34 @@ class MainWindow(QMainWindow):
         forms_layout.addWidget(self.operation_group)
         forms_layout.addStretch(1)
         operation_layout = self.operation_group.content_layout
+        self.source_row = QWidget()
+        source_row = QHBoxLayout(self.source_row)
+        source_row.setContentsMargins(0, 0, 0, 0)
+        source_row.addWidget(QLabel("Источник:"))
+        self.read_source = FormComboBox()
+        self.read_source.addItem("Локальный диск", "local")
+        self.read_source.addItem("Linux по SSH", "linux-ssh")
+        source_row.addWidget(self.read_source)
+        source_row.addStretch()
+        operation_layout.addWidget(self.source_row)
+
+        self.source_fields = QWidget()
+        source_fields = QHBoxLayout(self.source_fields)
+        source_fields.setContentsMargins(0, 0, 0, 0)
+        self.source_host = QLineEdit()
+        self.source_host.setPlaceholderText("IP-адрес, имя хоста или SSH-псевдоним")
+        source_fields.addWidget(self.source_host, 2)
+        self.source_user = QLineEdit()
+        self.source_user.setPlaceholderText("Пользователь (необязательно)")
+        source_fields.addWidget(self.source_user, 1)
+        self.source_port = QSpinBox()
+        self.source_port.setRange(1, 65535)
+        self.source_port.setValue(22)
+        source_fields.addWidget(QLabel("Порт:"))
+        source_fields.addWidget(self.source_port)
+        self.source_fields.hide()
+        operation_layout.addWidget(self.source_fields)
+
         self.disk_map = DiskMapWidget()
         self.disk_map.rangeChanged.connect(self._map_range_changed)
 
@@ -1266,6 +1315,10 @@ class MainWindow(QMainWindow):
         root.addWidget(self.log)
 
         self.local_page[1].textChanged.connect(self._storage_settings_changed)
+        self.read_source.currentIndexChanged.connect(self._source_mode_changed)
+        self.source_host.textChanged.connect(self._source_address_changed)
+        self.source_user.textChanged.connect(self._source_address_changed)
+        self.source_port.valueChanged.connect(self._source_address_changed)
         self.storage_group.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self._apply_styles()
         self.set_mode("read")
@@ -1454,6 +1507,8 @@ class MainWindow(QMainWindow):
         return None
 
     def _operation_validation_error(self) -> str | None:
+        if self._using_linux_source() and self.scanned_source != self._linux_source():
+            return "Укажите адрес источника и нажмите «Найти диски по SSH»."
         disk = self.current_disk()
         if not disk:
             return "Сначала выберите диск или блочное устройство."
@@ -2030,13 +2085,83 @@ class MainWindow(QMainWindow):
             self._update_write_range()
         self._refresh_section_statuses()
 
+    def _using_linux_source(self) -> bool:
+        return self.read_button.isChecked() and self.read_source.currentData() == "linux-ssh"
+
+    def _linux_source(self) -> LinuxSSHSource:
+        return LinuxSSHSource(self.source_host.text().strip(), self.source_user.text().strip(), self.source_port.value())
+
+    def _source_address_changed(self, *_):
+        self.scanned_source = None
+        if self._using_linux_source():
+            self._set_disks([])
+
+    def _source_mode_changed(self, *_):
+        remote = self._using_linux_source()
+        self.source_fields.setVisible(remote)
+        self.show_loop_checkbox.setVisible(not remote and os.name != "nt")
+        self.read_start.setReadOnly(remote)
+        self.read_end.setReadOnly(remote)
+        self.disk_map.read_locked = remote
+        self.read_hint.setText(
+            "Читается весь удалённый диск; GPT не изменяется. Живой снимок может быть несогласованным."
+            if remote else "Разделы на карте — только визуальные ориентиры; в чтении доступны обе границы диапазона."
+        )
+        self.refresh_disks_btn.setText("Найти диски по SSH" if remote else "Обновить диски")
+        self.refresh_disks_btn.setEnabled(not remote or self.source_scan is None)
+        self._source_address_changed()
+        if not remote:
+            self._set_disks([])
+            self.refresh_disks()
+        self._update_privilege_status()
+
     def refresh_disks(self, *_):
-        current = self.disk_combo.currentData()
+        if self._using_linux_source():
+            if self.source_scan is not None:
+                return
+            source = self._linux_source()
+            try:
+                source.target
+            except DiskStreamError as error:
+                self.validation_notice.setText(str(error))
+                return
+            self.scanned_source = None
+            self._set_disks([])
+            self.source_scan = SourceDiskScan(source, self)
+            self.source_scan.finished.connect(self._source_scan_finished)
+            self.refresh_disks_btn.setEnabled(False)
+            self._log(f"Ищу диски на источнике {source.target}…")
+            self.source_scan.start()
+            return
         try:
-            self.disks = enumerate_disks(include_loop=self.show_loop_checkbox.isChecked())
+            disks = enumerate_disks(include_loop=self.show_loop_checkbox.isChecked())
         except Exception as exc:
             QMessageBox.critical(self, "Список дисков", str(exc))
             return
+        self._set_disks(disks)
+        self._log(f"Найдено блочных устройств: {len(disks)}.")
+
+    def _source_scan_finished(self):
+        scan = self.source_scan
+        assert scan is not None
+        self.source_scan = None
+        scan.deleteLater()
+        self.refresh_disks_btn.setEnabled(True)
+        if not self._using_linux_source() or self._linux_source() != scan.source:
+            return
+        if scan.error:
+            self.scanned_source = None
+            self._set_disks([])
+            self._log(scan.error)
+            QMessageBox.warning(self, "Диски источника Linux по SSH", scan.error)
+        else:
+            self.scanned_source = scan.source
+            self._set_disks(scan.disks)
+            self._log(f"Найдено дисков на источнике {scan.source.target}: {len(scan.disks)}.")
+
+    def _set_disks(self, disks: list[Disk]):
+        current = self.disk_combo.currentData()
+        self.disks = disks
         self.disk_combo.blockSignals(True)
         self.disk_combo.clear()
         for disk in self.disks:
@@ -2047,8 +2172,6 @@ class MainWindow(QMainWindow):
                 self.disk_combo.setCurrentIndex(idx)
         self.disk_combo.blockSignals(False)
         self._disk_changed()
-        self._log(f"Найдено блочных устройств: {len(self.disks)}.")
-        self._refresh_section_statuses()
 
     def current_disk(self) -> Disk | None:
         path = self.disk_combo.currentData()
@@ -2064,7 +2187,11 @@ class MainWindow(QMainWindow):
             supported = bool(disk and disk.partition_table.lower() == "gpt" and starts_at_zero)
         else:
             supported = bool(self.lba0_checkbox.isChecked())
-        self.clone_gpt_checkbox.setEnabled(supported)
+        remote = self._using_linux_source()
+        self.clone_gpt_checkbox.setEnabled(supported and not remote)
+        if remote:
+            self.clone_gpt_checkbox.setToolTip("При чтении по SSH таблица GPT сохраняется без изменений.")
+            return
         self.clone_gpt_checkbox.setToolTip(
             "ЧТЕНИЕ: работает при начале с LBA 0. Первичная GPT используется для создания резервной GPT "
             "в самом конце образа. Если выбранный диапазон не оставляет места после последнего раздела, "
@@ -2099,9 +2226,13 @@ class MainWindow(QMainWindow):
         self._refresh_section_statuses()
 
     def set_mode(self, mode: str):
+        was_remote = self._using_linux_source()
         is_read = mode == "read"
         self.read_button.setChecked(is_read)
         self.write_button.setChecked(not is_read)
+        self.source_row.setVisible(is_read)
+        if self._using_linux_source() != was_remote:
+            self._source_mode_changed()
         self.mode_controls.setCurrentIndex(0 if is_read else 1)
         self.image_selection_stack.setCurrentIndex(0 if is_read else 1)
         self._update_image_selection()
@@ -2221,23 +2352,20 @@ class MainWindow(QMainWindow):
             self.privilege_status.setText(f"{auth_name}: доступ к дискам получен.")
             self.title_bar.set_privilege_color("#72d49b")
             self.privilege_retry_button.setVisible(False)
-            if not (self.active_worker and self.active_worker.isRunning()):
-                self.start_button.setEnabled(True)
         elif state == "failed":
             self.privilege_status.setText(self.privileged_client.error or f"{auth_name}: помощник остановлен.")
             self.title_bar.set_privilege_color("#ff8e8e")
             self.privilege_retry_button.setVisible(True)
-            self.start_button.setEnabled(False)
         elif state == "starting":
             self.privilege_status.setText(f"Ожидается графическое подтверждение {auth_name}…")
             self.title_bar.set_privilege_color("#e0b35c")
             self.privilege_retry_button.setVisible(False)
-            self.start_button.setEnabled(False)
         else:
             self.privilege_status.setText(f"{auth_name}: помощник не запущен.")
             self.title_bar.set_privilege_color("#e0b35c")
             self.privilege_retry_button.setVisible(True)
-            self.start_button.setEnabled(False)
+        busy = self.active_worker is not None and self.active_worker.isRunning()
+        self.start_button.setEnabled(not busy and (state == "ready" or self._using_linux_source()))
 
     def start_operation(self):
         if self.active_worker and self.active_worker.isRunning():
@@ -2245,13 +2373,16 @@ class MainWindow(QMainWindow):
         if not self._validate_before_start():
             return
         try:
-            custom_tools = self.settings.windows_tools_folder if os.name == "nt" else ""
-            if os.name != "nt":
+            source = self._linux_source() if self._using_linux_source() else None
+            custom_tools = self.settings.windows_tools_folder if os.name == "nt" and source is None else ""
+            if source is not None:
+                require_commands("ssh")
+            elif os.name != "nt":
                 require_commands("dd", "lsblk")
             elif not custom_tools:
                 require_commands("dd")
             xz_command = self._xz_command()
-            if not self.privileged_client.ready:
+            if source is None and not self.privileged_client.ready:
                 auth_name = "UAC" if os.name == "nt" else "Polkit"
                 raise DiskStreamError(self.privileged_client.error or f"Ожидается {auth_name}-аутентификация. Запроси права повторно.")
             disk = self.current_disk()
@@ -2265,7 +2396,7 @@ class MainWindow(QMainWindow):
                 start = parse_lba(self.read_start.text(), "Начальный LBA")
                 end = parse_lba(self.read_end.text(), "Конечный LBA")
                 validate_range(start, end, disk)
-                if self.clone_gpt_checkbox.isChecked() and start == 0 and disk.partition_table.lower() == "gpt":
+                if source is None and self.clone_gpt_checkbox.isChecked() and start == 0 and disk.partition_table.lower() == "gpt":
                     gpt_info = self.privileged_client.read_gpt_info(disk)
                     if not gpt_info.get("valid"):
                         raise DiskStreamError(str(gpt_info.get("message") or "Не удалось прочитать первичную GPT."))
@@ -2287,9 +2418,9 @@ class MainWindow(QMainWindow):
                         )
                     clone_gpt = True
                 filename = validate_filename(self.output_name.text())
-                if kind in {"local", "smb"} and os.name != "nt":
+                if source is None and kind in {"local", "smb"} and os.name != "nt":
                     require_commands("findmnt")
-                if kind in {"local", "smb"} and path_is_on_disk(directory, disk):
+                if source is None and kind in {"local", "smb"} and path_is_on_disk(directory, disk):
                     raise DiskStreamError(
                         "Каталог назначения находится на том же физическом диске, который выбран для чтения.\n"
                         "Выбери другое устройство или SSH-хранилище, иначе создание образа будет менять исходный диск во время чтения."
@@ -2331,13 +2462,15 @@ class MainWindow(QMainWindow):
                         raise DiskStreamError(
                             remote_check.stderr.strip() or "Не удалось проверить наличие файла на SSH-сервере."
                         )
-                if disk.has_mounted_partitions or disk.active_swaps:
+                if source is not None or disk.has_mounted_partitions or disk.active_swaps:
                     points = list(disk.mounted_points) + list(disk.active_swaps)
+                    details = "\n".join(points)
+                    if source is not None:
+                        details = f"Источник: {source.target}, {disk.path}.\n{details}\n\nХранилище должно быть вне исходного диска."
                     answer = QMessageBox.warning(
                         self,
                         "Диск используется системой",
-                        "На исходном диске есть смонтированные разделы:\n"
-                        + "\n".join(points)
+                        details
                         + "\n\nПоблочное чтение работающего диска может дать несогласованный образ. Продолжить только для экспериментального снимка?",
                         QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                         QMessageBox.StandardButton.No,
@@ -2363,6 +2496,7 @@ class MainWindow(QMainWindow):
                     disk_wwn=disk.wwn,
                     clone_gpt=clone_gpt,
                     xz_command=xz_command,
+                    linux_source=source,
                 )
                 self._log(f"Подготовлено чтение: {disk.path}, LBA {start}–{end}.")
             else:
@@ -2496,7 +2630,7 @@ class MainWindow(QMainWindow):
             return
         success = worker.success
         message = worker.message
-        self.start_button.setEnabled(self.privileged_client.ready)
+        self.start_button.setEnabled(self.privileged_client.ready or self._using_linux_source())
         self.cancel_button.setEnabled(False)
         self.mode_switch.setEnabled(True)
         self.storage_group.setEnabled(True)
@@ -2541,6 +2675,10 @@ class MainWindow(QMainWindow):
             return
         if self.smb_worker and self.smb_worker.isRunning():
             QMessageBox.warning(self, "SMB-подключение выполняется", "Дождись завершения подключения или отключения SMB.")
+            event.ignore()
+            return
+        if self.source_scan is not None and self.source_scan.isRunning():
+            QMessageBox.warning(self, "Поиск дисков", "Дождись завершения поиска дисков по SSH.")
             event.ignore()
             return
         self.privilege_timer.stop()
