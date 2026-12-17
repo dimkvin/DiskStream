@@ -236,6 +236,28 @@ def test_channel_output_reports_dropped_connection_distinctly():
         ))
 
 
+def test_password_stream_reports_transport_exception_without_message():
+    from contextlib import nullcontext
+    from threading import Event
+    from types import SimpleNamespace
+
+    from cryptography.exceptions import InvalidTag
+
+    channel = FakeChannel(b"data", status=-1)
+    channel.settimeout = lambda timeout: None
+    channel.exec_command = lambda command: None
+    channel.shutdown_write = lambda: None
+    transport = SimpleNamespace(
+        open_session=lambda **kwargs: nullcontext(channel),
+        get_exception=InvalidTag,
+    )
+    client = SimpleNamespace(get_transport=lambda: transport)
+    source = LinuxSSHSource("rk3399", "user", password="secret")
+
+    with pytest.raises(DiskStreamError, match=r"до разрыва: 4 байт\.\nПричина SSH: InvalidTag"):
+        list(source.password_stream("read", Event(), client=client))
+
+
 class FakeClient:
     def __init__(self, active=True):
         self.active = active
