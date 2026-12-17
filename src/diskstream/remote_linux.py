@@ -38,6 +38,15 @@ class _RejectUnknownHostKey(paramiko.MissingHostKeyPolicy):
         raise UnknownHostKeyError(self.host, key)
 
 
+def _source_transport(sock, **options) -> paramiko.Transport:
+    transport = paramiko.Transport(sock, **options)
+    security = transport.get_security_options()
+    # Prefer authenticated encryption; keep the other ciphers for older SSH servers.
+    # On RK3399, AES-CTR with a separate MAC failed during streaming/rekeying.
+    security.ciphers = tuple(sorted(security.ciphers, key=lambda cipher: "-gcm@" not in cipher))
+    return transport
+
+
 @dataclass(frozen=True)
 class LinuxSSHSource:
     host: str
@@ -125,16 +134,16 @@ class LinuxSSHSource:
             'frozen=""; '
             'unfreeze_all() { for t in $frozen; do "$fz" --unfreeze "$t" 2>/dev/null; done; frozen=""; }; '
             'trap unfreeze_all EXIT HUP INT TERM; '
-            'mounts=$(findmnt -rn -o SOURCE,TARGET,FSTYPE,OPTIONS); '
+            'mounts=$(findmnt -rn -o MAJ:MIN,TARGET,FSTYPE,OPTIONS); '
             'seen=""; old_ifs=$IFS; IFS="\n"; '
             'for line in $mounts; do '
             'IFS=" "; set -- $line; '
-            'src=$1; target=$2; fstype=$3; opts=${4:-}; '
+            'device=$1; target=$2; fstype=$3; opts=${4:-}; '
             'case ",$opts," in *",ro,"*) continue;; esac; '
             'case "$fstype" in ext2|ext3|ext4|btrfs|xfs|f2fs) ;; *) continue;; esac; '
-            'case " $seen " in *" $src "*) continue;; esac; '
-            'seen="$seen $src"; '
-            'if "$fz" --freeze "$target" 2>/dev/null; then frozen="$target $frozen"; '
+            'case " $seen " in *" $device "*) continue;; esac; '
+            'if "$fz" --freeze "$target" 2>/dev/null; then '
+            'frozen="$target $frozen"; seen="$seen $device"; '
             'else echo "Пропущена заморозка $target ($fstype); чтение продолжится." >&2; fi; '
             'done; '
             'IFS=$old_ifs; '
@@ -209,6 +218,7 @@ class LinuxSSHSource:
                 host, port=self.port, username=self.user.strip() or getpass.getuser(),
                 password=self.password, look_for_keys=False, allow_agent=False,
                 timeout=8, banner_timeout=8, auth_timeout=8, channel_timeout=8,
+                transport_factory=_source_transport,
             )
             transport = client.get_transport()
             if transport is not None:
@@ -253,20 +263,30 @@ class LinuxSSHSource:
         finally:
             owned.close()
 
-    def _password_command(self, client, command: str, cancel: Event, idle_timeout: int, stdin_secret: str):
+    def _password_command(self, client, command: str, cancel: Event, idle_timeout: int, stdin_secret: str = ""):
+        transport = client.get_transport()
         try:
-            with client.get_transport().open_session(timeout=8) as channel:
+            with transport.open_session(timeout=8) as channel:
                 channel.settimeout(8)
                 channel.exec_command(command)
                 if stdin_secret:
                     channel.sendall(stdin_secret + "\n")
                 channel.shutdown_write()
                 yield from _channel_output(channel, cancel, idle_timeout)
+        except RemoteChannelClosed as error:
+            cause = transport.get_exception()
+            if cause:
+                raise DiskStreamError(f"{error}\nПричина SSH: {cause}") from cause
+            raise
         except (OSError, paramiko.SSHException) as error:
             raise DiskStreamError(f"SSH {self.target}: {error}") from error
 
 
 class RemoteCommandError(DiskStreamError):
+    pass
+
+
+class RemoteChannelClosed(DiskStreamError):
     pass
 
 
@@ -298,7 +318,7 @@ def _channel_output(channel, cancel: Event, idle_timeout: int):
         message = "SSH-соединение с источником разорвано: удалённая команда не сообщила код завершения."
         if detail:
             message += f"\n{detail}"
-        raise DiskStreamError(message)
+        raise RemoteChannelClosed(message)
     if status:
         if "Sorry, try again" in detail or "incorrect password" in detail.lower():
             raise RemoteCommandError(

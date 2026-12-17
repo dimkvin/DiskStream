@@ -118,6 +118,23 @@ def test_channel_output_streams_data_and_reports_sudo_failure():
         list(_channel_output(FakeChannel(stderr=b"Sorry, try again.", status=1), Event(), 5))
 
 
+def test_password_disk_scan_does_not_send_a_secret_to_lsblk():
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    channel = FakeChannel(b'{"blockdevices": []}')
+    commands = []
+    channel.exec_command = commands.append
+    channel.settimeout = lambda timeout: None
+    channel.shutdown_write = lambda: None
+    transport = SimpleNamespace(open_session=lambda **kwargs: nullcontext(channel))
+    client = SimpleNamespace(get_transport=lambda: transport)
+
+    assert LinuxSSHSource("rk3399", "user", password="secret").disks(client=client) == []
+    assert len(commands) == 1
+    assert commands[0].startswith("lsblk ")
+
+
 def test_freeze_read_wraps_dd_with_freeze_and_thaw():
     inner = LinuxSSHSource.freeze_read_script()
 
@@ -175,7 +192,7 @@ def test_freeze_script_freezes_each_device_once_and_skips_unsupported(tmp_path):
     import os
 
     inner = LinuxSSHSource.freeze_read_script()
-    assert "SOURCE,TARGET,FSTYPE,OPTIONS" in inner
+    assert "MAJ:MIN,TARGET,FSTYPE,OPTIONS" in inner
     assert "vfat" not in inner
     assert '" $seen "' in inner
     assert "Пропущена заморозка" in inner
@@ -184,10 +201,10 @@ def test_freeze_script_freezes_each_device_once_and_skips_unsupported(tmp_path):
     (tmp_path / "findmnt").write_text(
         "#!/bin/sh\n"
         "cat <<'LIST'\n"
-        "/dev/root / ext4 rw,relatime\n"
-        "/dev/root /var/log.hdd ext4 rw,relatime\n"
-        "/dev/boot /boot vfat rw,relatime\n"
-        "/dev/ro /mnt/ro ext4 ro,relatime\n"
+        "179:2 / ext4 rw,relatime\n"
+        "179:2 /var/log.hdd ext4 rw,relatime\n"
+        "179:1 /boot vfat rw,relatime\n"
+        "179:3 /mnt/ro ext4 ro,relatime\n"
         "LIST\n"
     )
     (tmp_path / "fsfreeze").write_text(
@@ -198,10 +215,9 @@ def test_freeze_script_freezes_each_device_once_and_skips_unsupported(tmp_path):
         (tmp_path / name).chmod(0o755)
 
     env = dict(os.environ, PATH=f"{tmp_path}:{os.environ.get('PATH', '')}")
-    device = next((path for path in ("/dev/sda", "/dev/mmcblk0", "/dev/loop0") if os.path.exists(path)), None)
-    if device is None:
-        pytest.skip("no block device to satisfy the test -b guard")
-    result = subprocess.run(["sh", "-c", inner, "diskstream-inner", device], env=env,
+    # All disk I/O is mocked; let the script use the fixture directory as its device.
+    inner = inner.replace('test -b "$disk"', 'test -d "$disk"', 1)
+    result = subprocess.run(["sh", "-c", inner, "diskstream-inner", str(tmp_path)], env=env,
                             capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     assert result.stdout == "image"
