@@ -218,3 +218,89 @@ def test_channel_output_reports_dropped_connection_distinctly():
             FakeChannel(stderr="Пропущена заморозка /boot (vfat); чтение продолжится.".encode(), status=-1),
             Event(), 5,
         ))
+
+
+class FakeClient:
+    def __init__(self, active=True):
+        self.active = active
+        self.closed = False
+
+    def get_transport(self):
+        return self
+
+    def is_active(self):
+        return self.active and not self.closed
+
+    def close(self):
+        self.closed = True
+
+
+def test_source_scan_connects_once_and_returns_the_same_client():
+    from diskstream.app import SourceDiskScan
+
+    disk = Disk("/dev/mmcblk0", "mmcblk0", 4096, 512, 512)
+    client = FakeClient()
+
+    class Source:
+        password = "secret"
+        target = "user@rk3399"
+
+        def connect(self):
+            return client
+
+        def disks(self, client=None):
+            assert client is self_client
+            return [disk]
+
+    source = Source()
+    self_client = client
+    scan = SourceDiskScan(source)
+    scan.run()
+    assert scan.error == ""
+    assert scan.client is client
+    assert scan.disks == [disk]
+    assert client.closed is False
+
+
+def test_read_reuses_supplied_ssh_client_and_leaves_it_open(tmp_path):
+    xz = resolve_command("xz")
+    if not xz:
+        pytest.skip("XZ is needed to exercise the stream")
+    disk = Disk("/dev/mmcblk0", "mmcblk0", 4096, 512, 512)
+    client = FakeClient()
+    seen = []
+
+    class Source:
+        password = "secret"
+        target = "user@rk3399"
+
+        def disks(self, client=None):
+            assert client is expected
+            return [disk]
+
+        def disk_read_shell(self, path, *, sudo_password=False, freeze=False):
+            assert path == disk.path
+            assert sudo_password is True
+            assert freeze is False
+            return "shell"
+
+        def password_stream(self, command, cancel, *, stdin_secret="", client=None):
+            assert command == "shell"
+            assert stdin_secret == "secret"
+            assert client is expected
+            seen.append(client)
+            yield b"x" * 4096
+
+    expected = client
+    final = tmp_path / "rk3399.img.xz"
+    worker = OperationWorker(OperationSpec(
+        direction="read", disk_path=disk.path, sector_size=512,
+        disk_size_bytes=4096, start_lba=0, end_lba_inclusive=7,
+        storage_kind="local", directory=str(tmp_path), filename=final.name,
+        linux_source=Source(), source_client=client, xz_command=xz,
+    ), None)
+    worker.run()
+    assert worker.success, worker.message
+    assert seen == [client]
+    assert client.closed is False
+    assert lzma.decompress(final.read_bytes()) == b"x" * 4096

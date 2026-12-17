@@ -226,3 +226,53 @@ def test_every_checkbox_uses_form_painter(monkeypatch, tmp_path):
         assert window.source_freeze in boxes
     finally:
         window.close()
+
+
+def test_ssh_source_button_connects_and_confirms_disconnect(monkeypatch, tmp_path):
+    qt, window = _window_for(monkeypatch, tmp_path)
+    try:
+        window.read_source.setCurrentIndex(window.read_source.findData("linux-ssh"))
+        window.source_host.setText("rk3399")
+        window.source_user.setText("user")
+        assert window.refresh_disks_btn.text() == "Подключить"
+        assert window.refresh_disks_btn.isCheckable()
+        assert not window.refresh_disks_btn.isChecked()
+
+        class Client:
+            closed = False
+
+            def get_transport(self):
+                return self
+
+            def is_active(self):
+                return not self.closed
+
+            def close(self):
+                self.closed = True
+
+        client = Client()
+        window.scanned_source = window._linux_source()
+        window.source_client = client
+        window._update_source_scan_status()
+        assert window.refresh_disks_btn.text() == "Подключено"
+        assert window.refresh_disks_btn.isChecked()
+
+        monkeypatch.setattr(
+            app.QMessageBox, "question", lambda *args, **kwargs: app.QMessageBox.StandardButton.No,
+        )
+        window.refresh_disks()
+        assert client.closed is False
+        assert window.scanned_source == window._linux_source()
+        assert window.refresh_disks_btn.text() == "Подключено"
+
+        monkeypatch.setattr(
+            app.QMessageBox, "question", lambda *args, **kwargs: app.QMessageBox.StandardButton.Yes,
+        )
+        window.refresh_disks()
+        assert client.closed is True
+        assert window.source_client is None
+        assert window.scanned_source is None
+        assert window.refresh_disks_btn.text() == "Подключить"
+        assert not window.refresh_disks_btn.isChecked()
+    finally:
+        window.close()
