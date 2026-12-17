@@ -23,6 +23,7 @@ from .core import (
     xz_uncompressed_size,
 )
 from .privileged import PrivilegedClient
+from .remote_linux import LinuxSSHSource
 
 
 @dataclass
@@ -46,6 +47,7 @@ class OperationSpec:
     clone_gpt: bool = False
     xz_command: str = ""
     external_dd: tuple[str, str] | None = None
+    linux_source: LinuxSSHSource | None = None
 
 
 class OperationWorker(QThread):
@@ -77,7 +79,8 @@ class OperationWorker(QThread):
                         pass
         # dd выполняется в отдельном pkexec-процессе. Остановка его закрывает
         # текущий поток и не оставляет незаметно работающий root-помощник.
-        self.privileged.abort()
+        if self.spec.linux_source is None:
+            self.privileged.abort()
 
     def _register(self, *processes: subprocess.Popen) -> None:
         with self._proc_lock:
@@ -177,13 +180,7 @@ class OperationWorker(QThread):
             self._register(p_xz)
             try:
                 assert p_xz.stdin is not None
-                self.privileged.read_stream(
-                    self._privileged_request("read", byte_count),
-                    p_xz.stdin,
-                    byte_count,
-                    self._cancel,
-                    self._progress_callback,
-                )
+                self._read_source(p_xz.stdin, byte_count)
             except Exception:
                 if p_xz.poll() is None:
                     p_xz.terminate()
@@ -191,9 +188,9 @@ class OperationWorker(QThread):
             finally:
                 if p_xz.stdin and not p_xz.stdin.closed:
                     p_xz.stdin.close()
+            self._wait_process(p_xz, "Сжатие XZ")
             output.flush()
             os.fsync(output.fileno())
-        self._wait_process(p_xz, "Сжатие XZ")
         if self._cancel.is_set():
             raise DiskStreamError("Чтение отменено. Частичный файл удалён.")
         test = subprocess.run(
@@ -202,6 +199,8 @@ class OperationWorker(QThread):
         )
         if test.returncode != 0:
             raise DiskStreamError(test.stderr.strip() or "Проверка созданного XZ-образа не пройдена.")
+        if self._cancel.is_set():
+            raise DiskStreamError("Чтение отменено. Частичный файл удалён.")
         os.replace(temp_path, final_path)
 
     def _read_to_ssh(self, remote_final: str, byte_count: int) -> None:
@@ -224,13 +223,7 @@ class OperationWorker(QThread):
         self._register(p_xz, p_ssh)
         try:
             assert p_xz.stdin is not None
-            self.privileged.read_stream(
-                self._privileged_request("read", byte_count),
-                p_xz.stdin,
-                byte_count,
-                self._cancel,
-                self._progress_callback,
-            )
+            self._read_source(p_xz.stdin, byte_count)
             p_xz.stdin.close()
             self._wait_process(p_xz, "Сжатие XZ")
             self._wait_process(p_ssh, "SSH-передача")
@@ -255,8 +248,63 @@ class OperationWorker(QThread):
             )
             raise
 
+    def _read_source(self, sink: BinaryIO, byte_count: int) -> None:
+        source = self.spec.linux_source
+        if source is None:
+            self.privileged.read_stream(
+                self._privileged_request("read", byte_count), sink, byte_count,
+                self._cancel, self._progress_callback,
+            )
+            return
+
+        with tempfile.TemporaryFile() as errors:
+            with self._proc_lock:
+                if self._cancel.is_set():
+                    raise DiskStreamError("Чтение отменено.")
+                process = subprocess.Popen(
+                    source.read_command(self.spec.disk_path), stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE, stderr=errors, bufsize=0, creationflags=self._creationflags,
+                )
+                self._processes.append(process)
+            assert process.stdout is not None
+            copied = 0
+            try:
+                while copied < byte_count:
+                    chunk = process.stdout.read(min(1024 * 1024, byte_count - copied))
+                    if not chunk:
+                        break
+                    remaining = memoryview(chunk)
+                    while remaining:
+                        written = sink.write(remaining)
+                        if not written:
+                            raise DiskStreamError("Компрессор перестал принимать данные.")
+                        remaining = remaining[written:]
+                    copied += len(chunk)
+                    self._progress_callback(copied)
+                if copied == byte_count and process.stdout.read(1):
+                    raise DiskStreamError("Получено больше байт, чем указано в размере исходного диска.")
+                if self._cancel.is_set():
+                    raise DiskStreamError("Чтение отменено.")
+                if process.wait():
+                    errors.seek(0)
+                    detail = errors.read(16384).decode("utf-8", errors="replace").strip()
+                    raise DiskStreamError(detail or f"SSH-чтение завершилось с кодом {process.returncode}.")
+                if copied != byte_count:
+                    raise DiskStreamError(f"SSH-поток оборвался: получено {copied} из {byte_count} байт.")
+            finally:
+                process.stdout.close()
+                if process.poll() is None:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=3)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait()
+
     def _read(self) -> None:
-        current = next((d for d in enumerate_disks(include_loop=True) if d.path == self.spec.disk_path), None)
+        source = self.spec.linux_source
+        disks = source.disks() if source else enumerate_disks(include_loop=True)
+        current = next((d for d in disks if d.path == self.spec.disk_path), None)
         if current is None:
             raise DiskStreamError(f"Исходное устройство {self.spec.disk_path} больше не обнаружено.")
         selected = _snapshot_disk(self.spec)
@@ -267,6 +315,8 @@ class OperationWorker(QThread):
         byte_count = sectors * self.spec.sector_size
         if sectors <= 0 or byte_start + byte_count > self.spec.disk_size_bytes:
             raise DiskStreamError("Выбранный диапазон выходит за пределы исходного диска.")
+        if source and (byte_start or byte_count != current.size_bytes or self.spec.clone_gpt):
+            raise DiskStreamError("С источника Linux по SSH читается весь диск без изменений GPT.")
         self._total_bytes = byte_count
         self._last_progress_bytes = 0
         if self.spec.storage_kind in {"local", "smb"}:
@@ -418,7 +468,9 @@ class OperationWorker(QThread):
 
     def run(self) -> None:
         try:
-            if not self.privileged.ready:
+            if self.spec.linux_source is not None and self.spec.direction != "read":
+                raise DiskStreamError("Источник Linux по SSH доступен только для чтения.")
+            if self.spec.linux_source is None and not self.privileged.ready:
                 auth_name = "UAC" if os.name == "nt" else "Polkit"
                 raise DiskStreamError(self.privileged.error or f"Нет активной {auth_name}-авторизации. Перезапроси права.")
             if self.spec.direction == "read":
