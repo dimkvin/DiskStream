@@ -206,3 +206,15 @@ def test_freeze_script_freezes_each_device_once_and_skips_unsupported(tmp_path):
     assert result.returncode == 0, result.stderr
     assert result.stdout == "image"
     assert log.read_text().splitlines() == ["--freeze /", "--unfreeze /"]
+
+
+def test_channel_output_reports_dropped_connection_distinctly():
+    from threading import Event
+
+    from diskstream.remote_linux import _channel_output
+
+    with pytest.raises(DiskStreamError, match="разорвано"):
+        list(_channel_output(
+            FakeChannel(stderr="Пропущена заморозка /boot (vfat); чтение продолжится.".encode(), status=-1),
+            Event(), 5,
+        ))
