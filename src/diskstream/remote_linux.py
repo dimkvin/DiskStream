@@ -275,8 +275,11 @@ class LinuxSSHSource:
                 yield from _channel_output(channel, cancel, idle_timeout)
         except RemoteChannelClosed as error:
             cause = transport.get_exception()
-            if cause:
-                raise DiskStreamError(f"{error}\nПричина SSH: {cause}") from cause
+            if cause is not None:
+                reason = type(cause).__name__
+                if str(cause).strip():
+                    reason += f": {cause}"
+                raise RemoteChannelClosed(f"{error}\nПричина SSH: {reason}") from cause
             raise
         except (OSError, paramiko.SSHException) as error:
             raise DiskStreamError(f"SSH {self.target}: {error}") from error
@@ -292,6 +295,7 @@ class RemoteChannelClosed(DiskStreamError):
 
 def _channel_output(channel, cancel: Event, idle_timeout: int):
     errors = bytearray()
+    received = 0
     last_output = time.monotonic()
     while True:
         if cancel.is_set():
@@ -302,6 +306,7 @@ def _channel_output(channel, cancel: Event, idle_timeout: int):
         if channel.recv_ready():
             chunk = channel.recv(1024 * 1024)
             if chunk:
+                received += len(chunk)
                 yield chunk
                 last_output = time.monotonic()
                 continue
@@ -315,7 +320,10 @@ def _channel_output(channel, cancel: Event, idle_timeout: int):
     status = channel.recv_exit_status()
     detail = errors.decode("utf-8", errors="replace").strip()
     if status == -1:
-        message = "SSH-соединение с источником разорвано: удалённая команда не сообщила код завершения."
+        message = (
+            "SSH-соединение с источником разорвано: удалённая команда не сообщила код завершения.\n"
+            f"Получено по SSH до разрыва: {received} байт."
+        )
         if detail:
             message += f"\n{detail}"
         raise RemoteChannelClosed(message)
