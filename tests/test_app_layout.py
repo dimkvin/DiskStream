@@ -185,3 +185,44 @@ def test_write_map_marks_only_shared_sectors_and_links_partition_hover(monkeypat
         assert disk_map._hovered_partition is None
     finally:
         disk_map.close()
+
+
+def _window_for(monkeypatch, tmp_path):
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    qt = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(app, "settings_path", lambda: tmp_path / "DiskStream.ini")
+    monkeypatch.setattr(app, "enumerate_disks", lambda **_options: [])
+    window = app.MainWindow()
+    window.show()
+    qt.processEvents()
+    return qt, window
+
+
+def test_settings_glyph_is_optically_centered(monkeypatch, tmp_path):
+    qt, window = _window_for(monkeypatch, tmp_path)
+    try:
+        button = window.title_bar.settings_button
+        image = button.grab().toImage()
+        points = [
+            (x, y)
+            for y in range(image.height()) for x in range(image.width())
+            if sum(image.pixelColor(x, y).getRgb()[:3]) > 300
+        ]
+        assert points
+        xs = [point[0] for point in points]
+        ys = [point[1] for point in points]
+        assert abs((min(xs) + max(xs)) / 2 - (image.width() - 1) / 2) <= 1
+        assert abs((min(ys) + max(ys)) / 2 - (image.height() - 1) / 2) <= 1
+    finally:
+        window.close()
+
+
+def test_every_checkbox_uses_form_painter(monkeypatch, tmp_path):
+    qt, window = _window_for(monkeypatch, tmp_path)
+    try:
+        boxes = window.findChildren(QCheckBox)
+        assert boxes
+        assert all(isinstance(box, app.FormCheckBox) for box in boxes)
+        assert window.source_freeze in boxes
+    finally:
+        window.close()

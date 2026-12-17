@@ -67,6 +67,7 @@ class OperationWorker(QThread):
         self._creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
         self._last_progress_bytes = 0
         self._total_bytes = 0
+        self._source_client = None
         self.success = False
         self.message = "Операция не завершена."
 
@@ -263,7 +264,9 @@ class OperationWorker(QThread):
             shell = source.disk_read_shell(
                 self.spec.disk_path, sudo_password=True, freeze=self.spec.freeze_source,
             )
-            with closing(source.password_stream(shell, self._cancel, stdin_secret=source.password)) as stream:
+            with closing(source.password_stream(
+                shell, self._cancel, stdin_secret=source.password, client=self._source_client,
+            )) as stream:
                 for chunk in stream:
                     if copied + len(chunk) > byte_count:
                         raise DiskStreamError("Получено больше байт, чем указано в размере исходного диска.")
@@ -324,7 +327,18 @@ class OperationWorker(QThread):
 
     def _read(self) -> None:
         source = self.spec.linux_source
-        disks = source.disks() if source else enumerate_disks(include_loop=True)
+        if source is not None and source.password:
+            self.log.emit(f"Открываю одно SSH-соединение к источнику {source.target}…")
+            self._source_client = source.connect()
+        try:
+            self._read_on_source(source)
+        finally:
+            client, self._source_client = self._source_client, None
+            if client is not None:
+                client.close()
+
+    def _read_on_source(self, source: LinuxSSHSource | None) -> None:
+        disks = source.disks(client=self._source_client) if source else enumerate_disks(include_loop=True)
         current = next((d for d in disks if d.path == self.spec.disk_path), None)
         if current is None:
             raise DiskStreamError(f"Исходное устройство {self.spec.disk_path} больше не обнаружено.")
