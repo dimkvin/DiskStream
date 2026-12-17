@@ -1166,6 +1166,18 @@ class MainWindow(QMainWindow):
         self.refresh_disks_btn = QPushButton("Обновить диски")
         self.refresh_disks_btn.clicked.connect(self.refresh_disks)
         disk_row.addWidget(self.refresh_disks_btn)
+        self.source_scan_status = QWidget()
+        scan_row = QHBoxLayout(self.source_scan_status)
+        scan_row.setContentsMargins(0, 0, 0, 0)
+        scan_progress = QProgressBar()
+        scan_progress.setObjectName("sourceScanProgress")
+        scan_progress.setRange(0, 0)
+        scan_progress.setTextVisible(False)
+        scan_progress.setFixedSize(72, 10)
+        scan_row.addWidget(scan_progress)
+        self.source_scan_label = QLabel()
+        scan_row.addWidget(self.source_scan_label, 1)
+        self.source_scan_status.hide()
         self.show_loop_checkbox = FormCheckBox("Показывать loop-устройства")
         self.show_loop_checkbox.setVisible(os.name != "nt")
         self.show_loop_checkbox.setToolTip(
@@ -1175,6 +1187,7 @@ class MainWindow(QMainWindow):
         )
         self.show_loop_checkbox.toggled.connect(self.refresh_disks)
         operation_layout.addLayout(disk_row)
+        operation_layout.addWidget(self.source_scan_status)
         operation_layout.addWidget(self.disk_map, 1)
 
         self.clone_gpt_checkbox = FormCheckBox("Резервная GPT в конце образа / диска")
@@ -1598,6 +1611,8 @@ class MainWindow(QMainWindow):
             QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
             QProgressBar { border: 1px solid #4d5967; border-radius: 5px; text-align: center; background: #222c38; min-height: 20px; }
             QProgressBar::chunk { background: #368bca; border-radius: 4px; }
+            QProgressBar#sourceScanProgress { min-height: 8px; max-height: 8px; border-radius: 4px; }
+            QProgressBar#sourceScanProgress::chunk { border-radius: 3px; }
             QToolButton { text-align: left; }
         """
 
@@ -2095,6 +2110,15 @@ class MainWindow(QMainWindow):
         self.scanned_source = None
         if self._using_linux_source():
             self._set_disks([])
+        self._update_source_scan_status()
+
+    def _update_source_scan_status(self):
+        scan = self.source_scan
+        busy = self._using_linux_source() and scan is not None
+        self.source_scan_status.setVisible(busy)
+        self.refresh_disks_btn.setEnabled(not busy)
+        if busy:
+            self.source_scan_label.setText(f"Ищу диски по SSH: {scan.source.target}…")
 
     def _source_mode_changed(self, *_):
         remote = self._using_linux_source()
@@ -2108,7 +2132,6 @@ class MainWindow(QMainWindow):
             if remote else "Разделы на карте — только визуальные ориентиры; в чтении доступны обе границы диапазона."
         )
         self.refresh_disks_btn.setText("Найти диски по SSH" if remote else "Обновить диски")
-        self.refresh_disks_btn.setEnabled(not remote or self.source_scan is None)
         self._source_address_changed()
         if not remote:
             self._set_disks([])
@@ -2129,7 +2152,7 @@ class MainWindow(QMainWindow):
             self._set_disks([])
             self.source_scan = SourceDiskScan(source, self)
             self.source_scan.finished.connect(self._source_scan_finished)
-            self.refresh_disks_btn.setEnabled(False)
+            self._update_source_scan_status()
             self._log(f"Ищу диски на источнике {source.target}…")
             self.source_scan.start()
             return
@@ -2146,7 +2169,7 @@ class MainWindow(QMainWindow):
         assert scan is not None
         self.source_scan = None
         scan.deleteLater()
-        self.refresh_disks_btn.setEnabled(True)
+        self._update_source_scan_status()
         if not self._using_linux_source() or self._linux_source() != scan.source:
             return
         if scan.error:
