@@ -260,11 +260,18 @@ def _channel_output(channel, cancel: Event, idle_timeout: int):
             raise DiskStreamError("Истекло время ожидания данных по SSH.")
         cancel.wait(0.03)
     status = channel.recv_exit_status()
+    detail = errors.decode("utf-8", errors="replace").strip()
+    if status == -1:
+        message = "SSH-соединение с источником разорвано: удалённая команда не сообщила код завершения."
+        if detail:
+            message += f"\n{detail}"
+        raise DiskStreamError(message)
     if status:
-        detail = errors.decode("utf-8", errors="replace").strip()
         if "Sorry, try again" in detail or "incorrect password" in detail.lower():
             raise RemoteCommandError(
                 "Пароль sudo не подошёл: чтение диска требует прав root. "
                 "Укажите пароль sudo или настройте sudo без пароля."
             )
-        raise RemoteCommandError(detail or f"Команда по SSH завершилась с кодом {status}.")
+        if detail:
+            raise RemoteCommandError(f"{detail}\nКод возврата удалённой команды: {status}")
+        raise RemoteCommandError(f"Команда по SSH завершилась с кодом {status}.")
