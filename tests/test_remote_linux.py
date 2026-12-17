@@ -304,3 +304,39 @@ def test_read_reuses_supplied_ssh_client_and_leaves_it_open(tmp_path):
     assert seen == [client]
     assert client.closed is False
     assert lzma.decompress(final.read_bytes()) == b"x" * 4096
+
+
+class FakeHostKey:
+    def get_name(self):
+        return "ssh-ed25519"
+
+    def get_base64(self):
+        return "AAAAC3NzaC1lZDI1NTE5AAAAITest"
+
+    def asbytes(self):
+        return b"test-host-key"
+
+
+def test_unknown_host_key_reports_fingerprint_and_is_saved_after_accept(monkeypatch, tmp_path):
+    import base64
+    import hashlib
+
+    from diskstream.remote_linux import UnknownHostKeyError
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    source = LinuxSSHSource("rk3399", "user", 2222, "secret")
+    error = UnknownHostKeyError("[rk3399]:2222", FakeHostKey())
+
+    expected = "SHA256:" + base64.b64encode(
+        hashlib.sha256(b"test-host-key").digest()
+    ).decode("ascii").rstrip("=")
+    assert error.host == "[rk3399]:2222"
+    assert error.key_type == "ssh-ed25519"
+    assert error.fingerprint == expected
+
+    source.remember_host_key(error)
+    source.remember_host_key(error)
+    known_hosts = (tmp_path / ".ssh" / "known_hosts").read_text(encoding="utf-8")
+    assert known_hosts.splitlines() == [
+        "[rk3399]:2222 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITest",
+    ]
