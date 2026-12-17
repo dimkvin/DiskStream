@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import base64
 import getpass
+import hashlib
 import re
 import shlex
 import subprocess
@@ -14,6 +16,26 @@ from threading import Event
 import paramiko
 
 from .core import LINUX_DISK_COLUMNS, Disk, DiskStreamError, parse_linux_disks, resolve_command, ssh_target
+
+
+class UnknownHostKeyError(DiskStreamError):
+    """The server key is not in known_hosts yet, so the user must confirm it."""
+
+    def __init__(self, host: str, key):
+        self.host = host
+        self.key_type = key.get_name()
+        self.key_base64 = key.get_base64()
+        digest = hashlib.sha256(key.asbytes()).digest()
+        self.fingerprint = "SHA256:" + base64.b64encode(digest).decode("ascii").rstrip("=")
+        super().__init__(f"Ключ хоста {host} не найден в known_hosts.")
+
+
+class _RejectUnknownHostKey(paramiko.MissingHostKeyPolicy):
+    def __init__(self, host: str):
+        self.host = host
+
+    def missing_host_key(self, client, hostname, key):
+        raise UnknownHostKeyError(self.host, key)
 
 
 @dataclass(frozen=True)
@@ -182,11 +204,7 @@ class LinuxSSHSource:
                 local_hosts = Path.home() / ".ssh" / name
                 if local_hosts.is_file():
                     client.load_host_keys(str(local_hosts))
-            if known_host not in client.get_host_keys():
-                raise DiskStreamError(
-                    f"Ключ хоста {known_host} не найден. Сначала подключитесь через ssh "
-                    "и подтвердите ключ платы после сверки отпечатка."
-                )
+            client.set_missing_host_key_policy(_RejectUnknownHostKey(known_host))
             client.connect(
                 host, port=self.port, username=self.user.strip() or getpass.getuser(),
                 password=self.password, look_for_keys=False, allow_agent=False,
@@ -206,6 +224,21 @@ class LinuxSSHSource:
         except Exception:
             client.close()
             raise
+
+    def remember_host_key(self, error: UnknownHostKeyError) -> None:
+        """Append a confirmed key to the user's OpenSSH known_hosts file."""
+        directory = Path.home() / ".ssh"
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path = directory / "known_hosts"
+        line = f"{error.host} {error.key_type} {error.key_base64}\n"
+        try:
+            existing = path.read_text(encoding="utf-8", errors="replace")
+        except FileNotFoundError:
+            existing = ""
+        if line.strip() not in existing.splitlines():
+            path.touch(mode=0o600, exist_ok=True)
+            with path.open("a", encoding="utf-8") as handle:
+                handle.write(line)
 
     def password_stream(
         self, command: str, cancel: Event, *, idle_timeout: int = 60, stdin_secret: str = "",

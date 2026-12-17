@@ -58,7 +58,7 @@ from .core import (
 )
 from .worker import OperationSpec, OperationWorker
 from .privileged import PrivilegedClient
-from .remote_linux import LinuxSSHSource
+from .remote_linux import LinuxSSHSource, UnknownHostKeyError
 from .settings import Settings, settings_path
 from .windows_tools import dd_version, external_dd, xz_version
 
@@ -1008,6 +1008,7 @@ class SourceDiskScan(QThread):
         self.source = source
         self.disks: list[Disk] = []
         self.error = ""
+        self.host_key_error: UnknownHostKeyError | None = None
         self.client = None
 
     def run(self):
@@ -1017,6 +1018,12 @@ class SourceDiskScan(QThread):
                 self.disks = self.source.disks(client=self.client)
             else:
                 self.disks = self.source.disks()
+        except UnknownHostKeyError as error:
+            self.error = str(error)
+            self.host_key_error = error
+            if self.client is not None:
+                self.client.close()
+                self.client = None
         except Exception as error:
             self.error = str(error)
             if self.client is not None:
@@ -1216,7 +1223,10 @@ class MainWindow(QMainWindow):
         self.source_password = QLineEdit()
         self.source_password.setEchoMode(QLineEdit.EchoMode.Password)
         self.source_password.setPlaceholderText("Пусто — вход по ключу")
-        self.source_password.setToolTip("Пароль SSH не сохраняется. Ключ хоста проверяется по known_hosts.")
+        self.source_password.setToolTip(
+            "Пароль SSH не сохраняется. При первом подключении DiskStream покажет отпечаток ключа хоста "
+            "и после подтверждения добавит его в ~/.ssh/known_hosts."
+        )
         source_fields.addWidget(QLabel("Пароль SSH:"), 1, 2)
         source_fields.addWidget(self.source_password, 1, 3, 1, 2)
         self.source_freeze = FormCheckBox("Заморозить ФС на время чтения (fsfreeze)")
@@ -2318,6 +2328,43 @@ class MainWindow(QMainWindow):
         self._set_disks(disks)
         self._log(f"Найдено блочных устройств: {len(disks)}.")
 
+    def _confirm_host_key(self, error: UnknownHostKeyError) -> bool:
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle("Новый SSH-ключ хоста")
+        box.setText(f"Хост {error.host} предъявил неизвестный ключ.")
+        box.setInformativeText(
+            "Сверьте отпечаток с платой перед принятием. "
+            "После принятия ключ будет добавлен в ~/.ssh/known_hosts.\n\n"
+            f"Тип ключа: {error.key_type}\n"
+            f"Отпечаток: {error.fingerprint}\n\n"
+            "Принять ключ и подключиться?"
+        )
+        accept = box.addButton("Принять и подключиться", QMessageBox.ButtonRole.AcceptRole)
+        cancel = box.addButton("Отмена", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(cancel)
+        box.setEscapeButton(cancel)
+        box.exec()
+        return box.clickedButton() is accept
+
+    def _handle_unknown_host_key(self, source: LinuxSSHSource, error: UnknownHostKeyError):
+        if not self._confirm_host_key(error):
+            self._log(f"Ключ хоста {error.host} не принят; подключение отменено.")
+            return
+        try:
+            source.remember_host_key(error)
+        except OSError as exc:
+            self._log(f"Не удалось сохранить ключ хоста: {exc}")
+            QMessageBox.warning(
+                self, "SSH-ключ хоста",
+                f"Не удалось сохранить ключ в ~/.ssh/known_hosts:\n{exc}",
+            )
+            return
+        self._log(
+            f"Ключ хоста {error.host} принят ({error.fingerprint}) и добавлен в known_hosts."
+        )
+        self.refresh_disks()
+
     def _source_scan_finished(self):
         scan = self.source_scan
         assert scan is not None
@@ -2340,7 +2387,10 @@ class MainWindow(QMainWindow):
             self._set_disks([])
             self._log(scan.error)
             self._update_source_scan_status()
-            QMessageBox.warning(self, "Диски источника Linux по SSH", scan.error)
+            if scan.host_key_error is not None:
+                self._handle_unknown_host_key(scan.source, scan.host_key_error)
+            else:
+                QMessageBox.warning(self, "Диски источника Linux по SSH", scan.error)
         else:
             self._close_source_client()
             self.source_client = scan.client

@@ -276,3 +276,73 @@ def test_ssh_source_button_connects_and_confirms_disconnect(monkeypatch, tmp_pat
         assert not window.refresh_disks_btn.isChecked()
     finally:
         window.close()
+
+
+def _host_key_scan(window):
+    from types import SimpleNamespace
+
+    from diskstream.remote_linux import UnknownHostKeyError
+
+    class Key:
+        def get_name(self):
+            return "ssh-ed25519"
+
+        def get_base64(self):
+            return "AAAATest"
+
+        def asbytes(self):
+            return b"host-key"
+
+    error = UnknownHostKeyError(window._linux_source().target, Key())
+    return SimpleNamespace(
+        source=window._linux_source(),
+        error=str(error),
+        host_key_error=error,
+        client=None,
+        disks=[],
+        deleteLater=lambda: None,
+    )
+
+
+def test_unknown_host_key_prompt_accepts_and_reconnects(monkeypatch, tmp_path):
+    qt, window = _window_for(monkeypatch, tmp_path)
+    try:
+        window.read_source.setCurrentIndex(window.read_source.findData("linux-ssh"))
+        window.source_host.setText("192.168.32.241")
+        window.source_user.setText("user")
+        window.source_password.setText("secret")
+        scan = _host_key_scan(window)
+        window.source_scan = scan
+        remembered = []
+        refreshes = []
+        monkeypatch.setattr(app.LinuxSSHSource, "remember_host_key", lambda self, error: remembered.append(error))
+        monkeypatch.setattr(window, "_confirm_host_key", lambda error: True)
+        monkeypatch.setattr(window, "refresh_disks", lambda *_: refreshes.append(True))
+        window._source_scan_finished()
+        assert remembered == [scan.host_key_error]
+        assert refreshes == [True]
+        assert scan.host_key_error.fingerprint.startswith("SHA256:")
+    finally:
+        window.close()
+
+
+def test_unknown_host_key_prompt_rejection_does_not_reconnect(monkeypatch, tmp_path):
+    qt, window = _window_for(monkeypatch, tmp_path)
+    try:
+        window.read_source.setCurrentIndex(window.read_source.findData("linux-ssh"))
+        window.source_host.setText("192.168.32.241")
+        window.source_user.setText("user")
+        window.source_password.setText("secret")
+        scan = _host_key_scan(window)
+        window.source_scan = scan
+        remembered = []
+        refreshes = []
+        monkeypatch.setattr(app.LinuxSSHSource, "remember_host_key", lambda self, error: remembered.append(error))
+        monkeypatch.setattr(window, "_confirm_host_key", lambda error: False)
+        monkeypatch.setattr(window, "refresh_disks", lambda *_: refreshes.append(True))
+        window._source_scan_finished()
+        assert remembered == []
+        assert refreshes == []
+        assert window.refresh_disks_btn.text() == "Подключить"
+    finally:
+        window.close()
