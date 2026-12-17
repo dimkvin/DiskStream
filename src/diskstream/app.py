@@ -1237,6 +1237,10 @@ class MainWindow(QMainWindow):
         source_fields.addWidget(self.source_freeze, 2, 1, 1, 4)
         source_fields.setColumnStretch(1, 2)
         source_fields.setColumnStretch(4, 1)
+        QWidget.setTabOrder(self.source_host, self.source_port)
+        QWidget.setTabOrder(self.source_port, self.source_user)
+        QWidget.setTabOrder(self.source_user, self.source_password)
+        QWidget.setTabOrder(self.source_password, self.source_freeze)
         self.source_fields.hide()
         operation_layout.addWidget(self.source_fields)
 
@@ -1405,13 +1409,29 @@ class MainWindow(QMainWindow):
         self.log_toggle_button.toggled.connect(self._toggle_log)
         root.addWidget(self.log_toggle_button)
 
+        self.log_frame = QWidget()
+        log_layout = QHBoxLayout(self.log_frame)
+        log_layout.setContentsMargins(0, 0, 0, 0)
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
         self.log.document().setMaximumBlockCount(1000)
         self.log.setPlaceholderText("Здесь появятся сообщения о ходе операции.")
-        self.log.setFixedHeight(122)
+        log_layout.addWidget(self.log, 1)
+        self.log_copy_button = QToolButton(self.log_frame)
+        self.log_copy_button.setText("Копировать")
+        self.log_copy_button.setToolTip("Скопировать весь журнал в буфер обмена")
+        self.log_copy_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.log_copy_button.setStyleSheet(
+            "QToolButton { color: #8fa3b5; background: transparent; border: 0; "
+            "padding: 3px 8px; font-size: 12px; font-weight: 600; }"
+            "QToolButton:hover { color: #e6edf3; background: rgba(34, 44, 56, 180); border-radius: 4px; }"
+        )
+        self.log_copy_button.clicked.connect(self._copy_log)
+        log_layout.addWidget(self.log_copy_button, 0, Qt.AlignmentFlag.AlignTop)
+        self.log_frame.setFixedHeight(122)
+        self.log_frame.setVisible(False)
         self.log.setVisible(False)
-        root.addWidget(self.log)
+        root.addWidget(self.log_frame)
 
         self.local_page[1].textChanged.connect(self._storage_settings_changed)
         self.read_source.currentIndexChanged.connect(self._source_mode_changed)
@@ -2909,7 +2929,11 @@ class MainWindow(QMainWindow):
     def _log(self, message: str):
         self.log.appendPlainText(message)
 
+    def _copy_log(self):
+        QApplication.clipboard().setText(self.log.toPlainText())
+
     def _toggle_log(self, visible: bool) -> None:
+        self.log_frame.setVisible(visible)
         self.log.setVisible(visible)
         self.log_toggle_button.setArrowType(
             Qt.ArrowType.DownArrow if visible else Qt.ArrowType.RightArrow

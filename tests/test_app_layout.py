@@ -346,3 +346,25 @@ def test_unknown_host_key_prompt_rejection_does_not_reconnect(monkeypatch, tmp_p
         assert window.refresh_disks_btn.text() == "Подключить"
     finally:
         window.close()
+def test_ssh_tab_after_user_focuses_password(monkeypatch, tmp_path):
+    qt, window = _window_for(monkeypatch, tmp_path)
+    try:
+        window.read_source.setCurrentIndex(window.read_source.findData("linux-ssh"))
+        window.source_user.setFocus()
+        QTest.keyClick(window.source_user, Qt.Key.Key_Tab)
+        assert qt.focusWidget() is window.source_password
+    finally:
+        window.close()
+
+
+def test_log_copy_button_copies_all_lines(monkeypatch, tmp_path):
+    qt, window = _window_for(monkeypatch, tmp_path)
+    try:
+        assert not window.log_copy_button.isVisible()
+        window.log.setPlainText("Первая строка\nПоследняя строка")
+        window.log_toggle_button.click()
+        assert window.log_copy_button.isVisible()
+        window.log_copy_button.click()
+        assert qt.clipboard().text() == "Первая строка\nПоследняя строка"
+    finally:
+        window.close()
