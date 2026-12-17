@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+import getpass
 import re
 import shlex
 import subprocess
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from threading import Event
+
+import paramiko
 
 from .core import LINUX_DISK_COLUMNS, Disk, DiskStreamError, parse_linux_disks, resolve_command, ssh_target
 
@@ -15,6 +21,7 @@ class LinuxSSHSource:
     host: str
     user: str = ""
     port: int = 22
+    password: str = field(default="", repr=False)
 
     @property
     def target(self) -> str:
@@ -42,29 +49,132 @@ class LinuxSSHSource:
             LINUX_DISK_COLUMNS.replace("MOUNTPOINTS", "MOUNTPOINT").replace(",WWN", "").replace(",SERIAL", ""),
         )
         for columns in variants:
+            command = shlex.join(["lsblk", "-b", "-J", "-o", columns])
+            if self.password:
+                try:
+                    payload = bytearray()
+                    for chunk in self.password_stream(command, Event(), idle_timeout=15):
+                        payload.extend(chunk)
+                        if len(payload) > 16 * 1024 * 1024:
+                            raise DiskStreamError("Список дисков по SSH слишком большой.")
+                    return self._parse_disks(payload.decode("utf-8", errors="replace"))
+                except RemoteCommandError as error:
+                    detail = str(error)
+                    continue
             proc = subprocess.run(
-                self.command(shlex.join(["lsblk", "-b", "-J", "-o", columns])),
+                self.command(command),
                 stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace",
                 timeout=15, check=False, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             if proc.returncode == 0:
-                return [
-                    disk for disk in parse_linux_disks(proc.stdout)
-                    if re.fullmatch(r"/dev/[\w.-]+", disk.path)
-                    and not disk.path.endswith(("boot0", "boot1", "rpmb"))
-                    and disk.size_bytes % disk.logical_sector_size == 0
-                ]
+                return self._parse_disks(proc.stdout)
+            detail = proc.stderr.strip()
             if proc.returncode == 255:
                 break
-        detail = proc.stderr.strip()
         raise DiskStreamError(f"Не удалось получить диски с источника {self.target}.\n{detail}".strip())
 
-    def read_command(self, disk_path: str) -> list[str]:
+    @staticmethod
+    def _parse_disks(payload: str) -> list[Disk]:
+        return [
+            disk for disk in parse_linux_disks(payload)
+            if re.fullmatch(r"/dev/[\w.-]+", disk.path)
+            and not disk.path.endswith(("boot0", "boot1", "rpmb"))
+            and disk.size_bytes % disk.logical_sector_size == 0
+        ]
+
+    @staticmethod
+    def disk_read_script(disk_path: str, *, sudo_password: bool = False) -> str:
         if not re.fullmatch(r"/dev/[\w.-]+", disk_path):
             raise DiskStreamError("Ожидался путь к блочному диску на источнике.")
-        script = (
-            'test -b "$1" || exit 1; '
-            'if test -r "$1"; then exec dd if="$1" bs=1048576; fi; '
-            'exec sudo -n dd if="$1" bs=1048576'
-        )
-        return self.command(shlex.join(["sh", "-c", script, "diskstream-read", disk_path]))
+        script = 'test -b "$1" || exit 1; '
+        script += 'if test -r "$1"; then exec dd if="$1" bs=1048576; fi; '
+        script += 'command -v sudo >/dev/null 2>&1 || { echo "Нет прав на чтение $1 и не найден sudo." >&2; exit 1; }; '
+        script += 'if sudo -n true 2>/dev/null; then exec sudo -n dd if="$1" bs=1048576; fi; '
+        if sudo_password:
+            # The SSH password is read from stdin so it never appears in remote argv.
+            script += 'IFS= read -r pw || exit 1; printf \'%s\\n\' "$pw" | sudo -S -p \'\' dd if="$1" bs=1048576'
+        else:
+            script += 'exec sudo -n dd if="$1" bs=1048576'
+        return script
+
+    @classmethod
+    def disk_read_shell(cls, disk_path: str, *, sudo_password: bool = False) -> str:
+        return shlex.join([
+            "sh", "-c", cls.disk_read_script(disk_path, sudo_password=sudo_password),
+            "diskstream-read", disk_path,
+        ])
+
+    def read_command(self, disk_path: str) -> list[str]:
+        return self.command(self.disk_read_shell(disk_path))
+
+    def password_stream(self, command: str, cancel: Event, *, idle_timeout: int = 60, stdin_secret: str = ""):
+        target = self.target
+        host = self.host.strip()
+        if "@" in host:
+            raise DiskStreamError("Для входа по паролю укажите имя пользователя в отдельном поле.")
+        host = host.removeprefix("[").removesuffix("]")
+        known_host = host if self.port == 22 else f"[{host}]:{self.port}"
+        with paramiko.SSHClient() as client:
+            for name in ("known_hosts2", "known_hosts"):
+                local_hosts = Path.home() / ".ssh" / name
+                if local_hosts.is_file():
+                    client.load_host_keys(str(local_hosts))
+            if known_host not in client.get_host_keys():
+                raise DiskStreamError(
+                    f"Ключ хоста {known_host} не найден. Сначала подключитесь через ssh "
+                    "и подтвердите ключ платы после сверки отпечатка."
+                )
+            try:
+                client.connect(
+                    host, port=self.port, username=self.user.strip() or getpass.getuser(),
+                    password=self.password, look_for_keys=False, allow_agent=False,
+                    timeout=8, banner_timeout=8, auth_timeout=8, channel_timeout=8,
+                )
+                with client.get_transport().open_session(timeout=8) as channel:
+                    channel.settimeout(8)
+                    channel.exec_command(command)
+                    if stdin_secret:
+                        channel.sendall(stdin_secret + "\n")
+                    channel.shutdown_write()
+                    yield from _channel_output(channel, cancel, idle_timeout)
+            except paramiko.BadHostKeyException as error:
+                raise DiskStreamError(f"Ключ SSH-хоста {known_host} изменился. Пароль не отправлен.") from error
+            except (OSError, paramiko.SSHException) as error:
+                raise DiskStreamError(f"SSH {target}: {error}") from error
+
+
+class RemoteCommandError(DiskStreamError):
+    pass
+
+
+def _channel_output(channel, cancel: Event, idle_timeout: int):
+    errors = bytearray()
+    last_output = time.monotonic()
+    while True:
+        if cancel.is_set():
+            raise DiskStreamError("Чтение отменено.")
+        if channel.recv_stderr_ready():
+            message = channel.recv_stderr(16384)
+            errors.extend(message[:max(0, 16384 - len(errors))])
+        if channel.recv_ready():
+            chunk = channel.recv(1024 * 1024)
+            if chunk:
+                yield chunk
+                last_output = time.monotonic()
+                continue
+        if channel.exit_status_ready() and (channel.eof_received or channel.closed):
+            if not channel.recv_stderr_ready() and not channel.recv_ready():
+                break
+            continue
+        if time.monotonic() - last_output > idle_timeout:
+            raise DiskStreamError("Истекло время ожидания данных по SSH.")
+        cancel.wait(0.03)
+    status = channel.recv_exit_status()
+    if status:
+        detail = errors.decode("utf-8", errors="replace").strip()
+        if "Sorry, try again" in detail or "incorrect password" in detail.lower():
+            raise RemoteCommandError(
+                "Пароль sudo не подошёл: чтение диска требует прав root. "
+                "Укажите пароль sudo или настройте sudo без пароля."
+            )
+        raise RemoteCommandError(detail or f"Команда по SSH завершилась с кодом {status}.")

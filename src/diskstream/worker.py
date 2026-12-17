@@ -5,6 +5,7 @@ import subprocess
 import tempfile
 import threading
 import uuid
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
@@ -256,6 +257,19 @@ class OperationWorker(QThread):
                 self._cancel, self._progress_callback,
             )
             return
+        if source.password:
+            copied = 0
+            shell = source.disk_read_shell(self.spec.disk_path, sudo_password=True)
+            with closing(source.password_stream(shell, self._cancel, stdin_secret=source.password)) as stream:
+                for chunk in stream:
+                    if copied + len(chunk) > byte_count:
+                        raise DiskStreamError("Получено больше байт, чем указано в размере исходного диска.")
+                    self._write_source_chunk(sink, chunk)
+                    copied += len(chunk)
+                    self._progress_callback(copied)
+            if copied != byte_count:
+                raise DiskStreamError(f"SSH-поток оборвался: получено {copied} из {byte_count} байт.")
+            return
 
         with tempfile.TemporaryFile() as errors:
             with self._proc_lock:
@@ -273,12 +287,7 @@ class OperationWorker(QThread):
                     chunk = process.stdout.read(min(1024 * 1024, byte_count - copied))
                     if not chunk:
                         break
-                    remaining = memoryview(chunk)
-                    while remaining:
-                        written = sink.write(remaining)
-                        if not written:
-                            raise DiskStreamError("Компрессор перестал принимать данные.")
-                        remaining = remaining[written:]
+                    self._write_source_chunk(sink, chunk)
                     copied += len(chunk)
                     self._progress_callback(copied)
                 if copied == byte_count and process.stdout.read(1):
@@ -300,6 +309,15 @@ class OperationWorker(QThread):
                     except subprocess.TimeoutExpired:
                         process.kill()
                         process.wait()
+
+    @staticmethod
+    def _write_source_chunk(sink: BinaryIO, chunk: bytes) -> None:
+        remaining = memoryview(chunk)
+        while remaining:
+            written = sink.write(remaining)
+            if not written:
+                raise DiskStreamError("Компрессор перестал принимать данные.")
+            remaining = remaining[written:]
 
     def _read(self) -> None:
         source = self.spec.linux_source
