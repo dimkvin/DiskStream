@@ -43,24 +43,35 @@ class LinuxSSHSource:
             "--", self.target, remote_command,
         ]
 
-    def disks(self) -> list[Disk]:
+    def disks(self, client=None) -> list[Disk]:
         variants = (
             LINUX_DISK_COLUMNS,
             LINUX_DISK_COLUMNS.replace("MOUNTPOINTS", "MOUNTPOINT").replace(",WWN", "").replace(",SERIAL", ""),
         )
+        if self.password:
+            owned = client is None
+            client = client or self.connect()
+            try:
+                detail = ""
+                for columns in variants:
+                    command = shlex.join(["lsblk", "-b", "-J", "-o", columns])
+                    try:
+                        payload = bytearray()
+                        for chunk in self._password_command(client, command, Event(), 15):
+                            payload.extend(chunk)
+                            if len(payload) > 16 * 1024 * 1024:
+                                raise DiskStreamError("Список дисков по SSH слишком большой.")
+                        return self._parse_disks(payload.decode("utf-8", errors="replace"))
+                    except RemoteCommandError as error:
+                        detail = str(error)
+                raise DiskStreamError(
+                    f"Не удалось получить диски с источника {self.target}.\n{detail}".strip()
+                )
+            finally:
+                if owned:
+                    client.close()
         for columns in variants:
             command = shlex.join(["lsblk", "-b", "-J", "-o", columns])
-            if self.password:
-                try:
-                    payload = bytearray()
-                    for chunk in self.password_stream(command, Event(), idle_timeout=15):
-                        payload.extend(chunk)
-                        if len(payload) > 16 * 1024 * 1024:
-                            raise DiskStreamError("Список дисков по SSH слишком большой.")
-                    return self._parse_disks(payload.decode("utf-8", errors="replace"))
-                except RemoteCommandError as error:
-                    detail = str(error)
-                    continue
             proc = subprocess.run(
                 self.command(command),
                 stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace",
@@ -92,15 +103,17 @@ class LinuxSSHSource:
             'frozen=""; '
             'unfreeze_all() { for t in $frozen; do "$fz" --unfreeze "$t" 2>/dev/null; done; frozen=""; }; '
             'trap unfreeze_all EXIT HUP INT TERM; '
-            'mounts=$(findmnt -rn -o TARGET,FSTYPE,OPTIONS); '
-            'old_ifs=$IFS; IFS="\n"; '
+            'mounts=$(findmnt -rn -o SOURCE,TARGET,FSTYPE,OPTIONS); '
+            'seen=""; old_ifs=$IFS; IFS="\n"; '
             'for line in $mounts; do '
             'IFS=" "; set -- $line; '
-            'target=$1; fstype=$2; opts=${3:-}; '
+            'src=$1; target=$2; fstype=$3; opts=${4:-}; '
             'case ",$opts," in *",ro,"*) continue;; esac; '
-            'case "$fstype" in ext2|ext3|ext4|btrfs|xfs|f2fs|vfat) ;; *) continue;; esac; '
+            'case "$fstype" in ext2|ext3|ext4|btrfs|xfs|f2fs) ;; *) continue;; esac; '
+            'case " $seen " in *" $src "*) continue;; esac; '
+            'seen="$seen $src"; '
             'if "$fz" --freeze "$target" 2>/dev/null; then frozen="$target $frozen"; '
-            'else echo "Не удалось заморозить $target ($fstype)." >&2; fi; '
+            'else echo "Пропущена заморозка $target ($fstype); чтение продолжится." >&2; fi; '
             'done; '
             'IFS=$old_ifs; '
             'dd if="$disk" bs=1048576; rc=$?; '
@@ -154,7 +167,7 @@ class LinuxSSHSource:
     def read_command(self, disk_path: str, *, freeze: bool = False) -> list[str]:
         return self.command(self.disk_read_shell(disk_path, freeze=freeze))
 
-    def password_stream(self, command: str, cancel: Event, *, idle_timeout: int = 60, stdin_secret: str = ""):
+    def connect(self) -> paramiko.SSHClient:
         if not 1 <= self.port <= 65535:
             raise DiskStreamError("Некорректный порт SSH.")
         target = self.target
@@ -163,7 +176,8 @@ class LinuxSSHSource:
             raise DiskStreamError("Для входа по паролю укажите имя пользователя в отдельном поле.")
         host = host.removeprefix("[").removesuffix("]")
         known_host = host if self.port == 22 else f"[{host}]:{self.port}"
-        with paramiko.SSHClient() as client:
+        client = paramiko.SSHClient()
+        try:
             for name in ("known_hosts2", "known_hosts"):
                 local_hosts = Path.home() / ".ssh" / name
                 if local_hosts.is_file():
@@ -173,23 +187,50 @@ class LinuxSSHSource:
                     f"Ключ хоста {known_host} не найден. Сначала подключитесь через ssh "
                     "и подтвердите ключ платы после сверки отпечатка."
                 )
-            try:
-                client.connect(
-                    host, port=self.port, username=self.user.strip() or getpass.getuser(),
-                    password=self.password, look_for_keys=False, allow_agent=False,
-                    timeout=8, banner_timeout=8, auth_timeout=8, channel_timeout=8,
-                )
-                with client.get_transport().open_session(timeout=8) as channel:
-                    channel.settimeout(8)
-                    channel.exec_command(command)
-                    if stdin_secret:
-                        channel.sendall(stdin_secret + "\n")
-                    channel.shutdown_write()
-                    yield from _channel_output(channel, cancel, idle_timeout)
-            except paramiko.BadHostKeyException as error:
-                raise DiskStreamError(f"Ключ SSH-хоста {known_host} изменился. Пароль не отправлен.") from error
-            except (OSError, paramiko.SSHException) as error:
-                raise DiskStreamError(f"SSH {target}: {error}") from error
+            client.connect(
+                host, port=self.port, username=self.user.strip() or getpass.getuser(),
+                password=self.password, look_for_keys=False, allow_agent=False,
+                timeout=8, banner_timeout=8, auth_timeout=8, channel_timeout=8,
+            )
+            transport = client.get_transport()
+            if transport is not None:
+                # Keep a long disk read alive through NAT/idle timeouts.
+                transport.set_keepalive(10)
+            return client
+        except paramiko.BadHostKeyException as error:
+            client.close()
+            raise DiskStreamError(f"Ключ SSH-хоста {known_host} изменился. Пароль не отправлен.") from error
+        except (OSError, paramiko.SSHException) as error:
+            client.close()
+            raise DiskStreamError(f"SSH {target}: {error}") from error
+        except Exception:
+            client.close()
+            raise
+
+    def password_stream(
+        self, command: str, cancel: Event, *, idle_timeout: int = 60, stdin_secret: str = "",
+        client: paramiko.SSHClient | None = None,
+    ):
+        if client is not None:
+            yield from self._password_command(client, command, cancel, idle_timeout, stdin_secret)
+            return
+        owned = self.connect()
+        try:
+            yield from self._password_command(owned, command, cancel, idle_timeout, stdin_secret)
+        finally:
+            owned.close()
+
+    def _password_command(self, client, command: str, cancel: Event, idle_timeout: int, stdin_secret: str):
+        try:
+            with client.get_transport().open_session(timeout=8) as channel:
+                channel.settimeout(8)
+                channel.exec_command(command)
+                if stdin_secret:
+                    channel.sendall(stdin_secret + "\n")
+                channel.shutdown_write()
+                yield from _channel_output(channel, cancel, idle_timeout)
+        except (OSError, paramiko.SSHException) as error:
+            raise DiskStreamError(f"SSH {self.target}: {error}") from error
 
 
 class RemoteCommandError(DiskStreamError):

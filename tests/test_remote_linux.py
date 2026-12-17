@@ -1,4 +1,5 @@
 import lzma
+import subprocess
 import sys
 
 import pytest
@@ -31,7 +32,8 @@ def test_ssh_stream_publishes_only_exact_size_without_local_privileges(tmp_path,
     class Source:
         password = ""
 
-        def disks(self):
+        def disks(self, client=None):
+            assert client is None
             return [disk]
 
         def read_command(self, path, *, freeze=False):
@@ -167,3 +169,40 @@ def test_port_field_is_plain_line_edit_with_validator(monkeypatch, tmp_path):
         assert window.source_freeze.isChecked() is False
     finally:
         window.close()
+
+
+def test_freeze_script_freezes_each_device_once_and_skips_unsupported(tmp_path):
+    import os
+
+    inner = LinuxSSHSource.freeze_read_script()
+    assert "SOURCE,TARGET,FSTYPE,OPTIONS" in inner
+    assert "vfat" not in inner
+    assert '" $seen "' in inner
+    assert "Пропущена заморозка" in inner
+
+    log = tmp_path / "log"
+    (tmp_path / "findmnt").write_text(
+        "#!/bin/sh\n"
+        "cat <<'LIST'\n"
+        "/dev/root / ext4 rw,relatime\n"
+        "/dev/root /var/log.hdd ext4 rw,relatime\n"
+        "/dev/boot /boot vfat rw,relatime\n"
+        "/dev/ro /mnt/ro ext4 ro,relatime\n"
+        "LIST\n"
+    )
+    (tmp_path / "fsfreeze").write_text(
+        f'#!/bin/sh\necho "$@" >> "{log}"\nexit 0\n'
+    )
+    (tmp_path / "dd").write_text("#!/bin/sh\nprintf image\nexit 0\n")
+    for name in ("findmnt", "fsfreeze", "dd"):
+        (tmp_path / name).chmod(0o755)
+
+    env = dict(os.environ, PATH=f"{tmp_path}:{os.environ.get('PATH', '')}")
+    device = next((path for path in ("/dev/sda", "/dev/mmcblk0", "/dev/loop0") if os.path.exists(path)), None)
+    if device is None:
+        pytest.skip("no block device to satisfy the test -b guard")
+    result = subprocess.run(["sh", "-c", inner, "diskstream-inner", device], env=env,
+                            capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "image"
+    assert log.read_text().splitlines() == ["--freeze /", "--unfreeze /"]

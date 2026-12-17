@@ -6,8 +6,10 @@ import sys
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, QRect, QRectF, Qt, Signal, QThread, QTimer
-from PySide6.QtGui import QBrush, QColor, QFont, QFontDatabase, QFontMetrics, QIntValidator, QPainter, QPen, QPolygon
+from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt, Signal, QThread, QTimer
+from PySide6.QtGui import (
+    QBrush, QColor, QFont, QFontDatabase, QFontMetrics, QIcon, QIntValidator, QPainter, QPen, QPixmap, QPolygon,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -84,8 +86,55 @@ class FormComboBox(QComboBox):
         painter.drawPolyline(QPolygon([arrow + QPoint(-5, -2), arrow + QPoint(0, 3), arrow + QPoint(5, -2)]))
 
 
+def centered_glyph_icon(glyph: str, size: int, color: str, active_color: str = "") -> QIcon:
+    """Turn a text glyph into an icon whose visible ink is centered in the pixmap.
+
+    Text metrics depend on the font and its fallback for symbols, so padding
+    guesses never align a glyph reliably. Rendering once and cropping to the
+    ink makes the icon independent of fonts and DPI.
+    """
+    icon = QIcon()
+    icon.addPixmap(_centered_glyph_pixmap(glyph, size, color), QIcon.Mode.Normal)
+    icon.addPixmap(_centered_glyph_pixmap(glyph, size, active_color or color), QIcon.Mode.Active)
+    return icon
+
+
+def _centered_glyph_pixmap(glyph: str, size: int, color: str) -> QPixmap:
+    scale = 4
+    canvas = QPixmap(size * scale, size * scale)
+    canvas.fill(Qt.GlobalColor.transparent)
+    with QPainter(canvas) as painter:
+        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+        font = QFont(painter.font())
+        font.setPixelSize(size * scale)
+        painter.setFont(font)
+        painter.setPen(QColor(color))
+        painter.drawText(canvas.rect(), Qt.AlignmentFlag.AlignCenter, glyph)
+    image = canvas.toImage()
+    left, top, right, bottom = image.width(), image.height(), -1, -1
+    for y in range(image.height()):
+        for x in range(image.width()):
+            if image.pixelColor(x, y).alpha():
+                left, top = min(left, x), min(top, y)
+                right, bottom = max(right, x), max(bottom, y)
+    target = QPixmap(size, size)
+    target.fill(Qt.GlobalColor.transparent)
+    if right >= left:
+        ink = canvas.copy(QRect(left, top, right - left + 1, bottom - top + 1))
+        ink = ink.scaled(
+            size, size, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation,
+        )
+        with QPainter(target) as painter:
+            painter.drawPixmap((size - ink.width()) // 2, (size - ink.height()) // 2, ink)
+    return target
+
+
 class FormCheckBox(QCheckBox):
-    """Keep the empty box and check mark visible with dark form colors."""
+    """Keep the empty box and check mark visible with dark form colors.
+
+    Every checkbox in the window must use this class; the regression test
+    checks that no plain QCheckBox is created.
+    """
 
     def paintEvent(self, event):  # noqa: N802
         super().paintEvent(event)
@@ -220,15 +269,15 @@ class FramelessTitleBar(QWidget):
         layout.addWidget(self.info_panel, 1)
 
         self.settings_button = QToolButton()
-        self.settings_button.setText("⚙")
+        self.settings_button.setIcon(centered_glyph_icon("⚙", 24, "#cbd5df", "#ffffff"))
+        self.settings_button.setIconSize(QSize(24, 24))
         self.settings_button.setToolTip("Настройки")
         self.settings_button.setAccessibleName("Настройки DiskStream")
         self.settings_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.settings_button.setFixedSize(44, 44)
         self.settings_button.setStyleSheet(
-            "QToolButton { color: #cbd5df; font-size: 23px; border: 0; border-radius: 7px; "
-            "background: transparent; padding: 0 0 1px 0; }"
-            "QToolButton:hover { color: #ffffff; background: #35495c; }"
+            "QToolButton { border: 0; border-radius: 7px; background: transparent; padding: 0; }"
+            "QToolButton:hover { background: #35495c; }"
         )
         layout.addWidget(self.settings_button)
 
@@ -1159,7 +1208,7 @@ class MainWindow(QMainWindow):
         self.source_password.setToolTip("Пароль SSH не сохраняется. Ключ хоста проверяется по known_hosts.")
         source_fields.addWidget(QLabel("Пароль SSH:"), 1, 2)
         source_fields.addWidget(self.source_password, 1, 3, 1, 2)
-        self.source_freeze = QCheckBox("Заморозить ФС на время чтения (fsfreeze)")
+        self.source_freeze = FormCheckBox("Заморозить ФС на время чтения (fsfreeze)")
         self.source_freeze.setToolTip(
             "Временно замораживает запись на смонтированные файловые системы источника на время чтения "
             "и размораживает после. Нужен sudo (пароль SSH или sudo без пароля) и util-linux с fsfreeze."
