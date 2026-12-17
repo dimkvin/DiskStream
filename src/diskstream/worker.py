@@ -49,6 +49,7 @@ class OperationSpec:
     xz_command: str = ""
     external_dd: tuple[str, str] | None = None
     linux_source: LinuxSSHSource | None = None
+    source_client: object | None = None
     freeze_source: bool = False
 
 
@@ -327,15 +328,24 @@ class OperationWorker(QThread):
 
     def _read(self) -> None:
         source = self.spec.linux_source
+        owned_client = None
         if source is not None and source.password:
-            self.log.emit(f"Открываю одно SSH-соединение к источнику {source.target}…")
-            self._source_client = source.connect()
+            if self.spec.source_client is not None:
+                self._source_client = self.spec.source_client
+                self.log.emit(f"Использую открытое SSH-соединение с источником {source.target}.")
+            else:
+                self.log.emit(f"Открываю SSH-соединение к источнику {source.target}…")
+                self._source_client = source.connect()
+                owned_client = self._source_client
         try:
             self._read_on_source(source)
         finally:
-            client, self._source_client = self._source_client, None
-            if client is not None:
-                client.close()
+            if owned_client is not None:
+                try:
+                    owned_client.close()
+                except Exception:
+                    pass
+            self._source_client = None
 
     def _read_on_source(self, source: LinuxSSHSource | None) -> None:
         disks = source.disks(client=self._source_client) if source else enumerate_disks(include_loop=True)

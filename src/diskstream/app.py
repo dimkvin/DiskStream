@@ -1001,17 +1001,27 @@ class SmbWorker(QThread):
 
 
 class SourceDiskScan(QThread):
+    """Connect to the SSH source once and enumerate its disks on that session."""
+
     def __init__(self, source: LinuxSSHSource, parent=None):
         super().__init__(parent)
         self.source = source
         self.disks: list[Disk] = []
         self.error = ""
+        self.client = None
 
     def run(self):
         try:
-            self.disks = self.source.disks()
+            if self.source.password:
+                self.client = self.source.connect()
+                self.disks = self.source.disks(client=self.client)
+            else:
+                self.disks = self.source.disks()
         except Exception as error:
             self.error = str(error)
+            if self.client is not None:
+                self.client.close()
+                self.client = None
 
 
 class MainWindow(QMainWindow):
@@ -1025,6 +1035,7 @@ class MainWindow(QMainWindow):
         self.active_worker: OperationWorker | None = None
         self.source_scan: SourceDiskScan | None = None
         self.scanned_source: LinuxSSHSource | None = None
+        self.source_client = None
         self.privileged_client = PrivilegedClient()
         self._privilege_prompt_started = False
         self.ssh_test_worker: SshTestWorker | None = None
@@ -1589,8 +1600,9 @@ class MainWindow(QMainWindow):
         if self._using_linux_source():
             if not 1 <= self._linux_source().port <= 65535:
                 return "Некорректный SSH-порт (1–65535)."
-            if self.scanned_source != self._linux_source():
-                return "Укажите адрес источника и нажмите «Найти диски по SSH»."
+            if self.scanned_source != self._linux_source() or not self._source_session_alive():
+                self._update_source_scan_status()
+                return "Подключите источник кнопкой «Подключить»."
         disk = self.current_disk()
         if not disk:
             return "Сначала выберите диск или блочное устройство."
@@ -2180,7 +2192,55 @@ class MainWindow(QMainWindow):
             port, self.source_password.text(),
         )
 
+    def _close_source_client(self):
+        client, self.source_client = self.source_client, None
+        if client is not None:
+            try:
+                client.close()
+            except Exception:
+                pass
+
+    def _source_session_alive(self) -> bool:
+        if not self._using_linux_source() or self.scanned_source != self._linux_source():
+            return False
+        if self.source_client is not None:
+            transport = self.source_client.get_transport()
+            if transport is None or not transport.is_active():
+                self._close_source_client()
+                self.scanned_source = None
+                return False
+        return True
+
+    def _disconnect_source(self, *, log: bool = True):
+        target = self.scanned_source.target if self.scanned_source is not None else ""
+        self._close_source_client()
+        was_connected = self.scanned_source is not None
+        self.scanned_source = None
+        if was_connected:
+            self._set_disks([])
+        self._update_source_scan_status()
+        if log and was_connected:
+            self._log(f"SSH-соединение с источником {target} закрыто.")
+
+    def _confirm_disconnect_source(self):
+        if not self.scanned_source:
+            self._update_source_scan_status()
+            return
+        answer = QMessageBox.question(
+            self,
+            "Отключить источник по SSH",
+            f"Отключиться от источника {self.scanned_source.target}?\n\n"
+            "Открытое SSH-соединение будет закрыто, список дисков очищен.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            self._disconnect_source()
+        else:
+            self._update_source_scan_status()
+
     def _source_address_changed(self, *_):
+        self._close_source_client()
         self.scanned_source = None
         if self._using_linux_source():
             self._set_disks([])
@@ -2188,11 +2248,23 @@ class MainWindow(QMainWindow):
 
     def _update_source_scan_status(self):
         scan = self.source_scan
-        busy = self._using_linux_source() and scan is not None
+        remote = self._using_linux_source()
+        busy = remote and scan is not None
         self.source_scan_status.setVisible(busy)
         self.refresh_disks_btn.setEnabled(not busy)
+        if remote:
+            connected = self._source_session_alive()
+            self.refresh_disks_btn.setCheckable(True)
+            self.refresh_disks_btn.setChecked(connected)
+            self.refresh_disks_btn.setText(
+                "Подключение…" if busy else ("Подключено" if connected else "Подключить")
+            )
+        else:
+            self.refresh_disks_btn.setCheckable(False)
+            self.refresh_disks_btn.setChecked(False)
+            self.refresh_disks_btn.setText("Обновить диски")
         if busy:
-            self.source_scan_label.setText(f"Ищу диски по SSH: {scan.source.target}…")
+            self.source_scan_label.setText(f"Подключаюсь и ищу диски: {scan.source.target}…")
 
     def _source_mode_changed(self, *_):
         remote = self._using_linux_source()
@@ -2205,7 +2277,6 @@ class MainWindow(QMainWindow):
             "Читается весь удалённый диск; GPT не изменяется. Живой снимок может быть несогласованным."
             if remote else "Разделы на карте — только визуальные ориентиры; в чтении доступны обе границы диапазона."
         )
-        self.refresh_disks_btn.setText("Найти диски по SSH" if remote else "Обновить диски")
         self._source_address_changed()
         if not remote:
             self._set_disks([])
@@ -2216,21 +2287,27 @@ class MainWindow(QMainWindow):
         if self._using_linux_source():
             if self.source_scan is not None:
                 return
+            if self._source_session_alive():
+                self._confirm_disconnect_source()
+                return
             source = self._linux_source()
             try:
                 source.target
             except DiskStreamError as error:
                 self.validation_notice.setText(str(error))
+                self._update_source_scan_status()
                 return
             if not 1 <= source.port <= 65535:
                 self.validation_notice.setText("Некорректный SSH-порт (1–65535).")
+                self._update_source_scan_status()
                 return
+            self._close_source_client()
             self.scanned_source = None
             self._set_disks([])
             self.source_scan = SourceDiskScan(source, self)
             self.source_scan.finished.connect(self._source_scan_finished)
             self._update_source_scan_status()
-            self._log(f"Ищу диски на источнике {source.target}…")
+            self._log(f"Подключаюсь к источнику {source.target} и ищу диски…")
             self.source_scan.start()
             return
         try:
@@ -2245,19 +2322,33 @@ class MainWindow(QMainWindow):
         scan = self.source_scan
         assert scan is not None
         self.source_scan = None
+        current = self._using_linux_source() and self._linux_source() == scan.source
+        if not current or scan.error:
+            if scan.client is not None:
+                try:
+                    scan.client.close()
+                except Exception:
+                    pass
+                scan.client = None
         scan.deleteLater()
-        self._update_source_scan_status()
-        if not self._using_linux_source() or self._linux_source() != scan.source:
+        if not current:
+            self._update_source_scan_status()
             return
         if scan.error:
+            self._close_source_client()
             self.scanned_source = None
             self._set_disks([])
             self._log(scan.error)
+            self._update_source_scan_status()
             QMessageBox.warning(self, "Диски источника Linux по SSH", scan.error)
         else:
+            self._close_source_client()
+            self.source_client = scan.client
+            scan.client = None
             self.scanned_source = scan.source
             self._set_disks(scan.disks)
-            self._log(f"Найдено дисков на источнике {scan.source.target}: {len(scan.disks)}.")
+            self._update_source_scan_status()
+            self._log(f"Подключено к источнику {scan.source.target}; найдено дисков: {len(scan.disks)}.")
 
     def _set_disks(self, disks: list[Disk]):
         current = self.disk_combo.currentData()
@@ -2608,6 +2699,7 @@ class MainWindow(QMainWindow):
                     clone_gpt=clone_gpt,
                     xz_command=xz_command,
                     linux_source=source,
+                    source_client=self.source_client if source is not None else None,
                     freeze_source=self.source_freeze.isChecked() if source is not None else False,
                 )
                 self._log(f"Подготовлено чтение: {disk.path}, LBA {start}–{end}.")
@@ -2742,6 +2834,11 @@ class MainWindow(QMainWindow):
             return
         success = worker.success
         message = worker.message
+        if self._using_linux_source() and self.scanned_source is not None:
+            target = self.scanned_source.target
+            if not self._source_session_alive():
+                self._log(f"SSH-соединение с источником {target} потеряно.")
+                self._set_disks([])
         self.start_button.setEnabled(self.privileged_client.ready or self._using_linux_source())
         self.cancel_button.setEnabled(False)
         self.mode_switch.setEnabled(True)
@@ -2749,6 +2846,7 @@ class MainWindow(QMainWindow):
         self.operation_group.setEnabled(True)
         self.refresh_disks_btn.setEnabled(True)
         self.refresh_images_btn.setEnabled(True)
+        self._update_source_scan_status()
         self._log(message)
         if success:
             QMessageBox.information(self, "DiskStream", message)
@@ -2795,6 +2893,7 @@ class MainWindow(QMainWindow):
             return
         self.privilege_timer.stop()
         self.privileged_client.close()
+        self._close_source_client()
         event.accept()
 
 
