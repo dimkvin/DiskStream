@@ -34,8 +34,9 @@ def test_ssh_stream_publishes_only_exact_size_without_local_privileges(tmp_path,
         def disks(self):
             return [disk]
 
-        def read_command(self, path):
+        def read_command(self, path, *, freeze=False):
             assert path == disk.path
+            assert freeze is False
             return [sys.executable, "-c", f"import sys; sys.stdout.buffer.write(b'x' * {size})"]
 
     # No local privileged client is required for a remote read.
@@ -113,3 +114,56 @@ def test_channel_output_streams_data_and_reports_sudo_failure():
     assert b"".join(_channel_output(FakeChannel(b"image data"), Event(), 5)) == b"image data"
     with pytest.raises(RemoteCommandError, match="sudo"):
         list(_channel_output(FakeChannel(stderr=b"Sorry, try again.", status=1), Event(), 5))
+
+
+def test_freeze_read_wraps_dd_with_freeze_and_thaw():
+    inner = LinuxSSHSource.freeze_read_script()
+
+    assert 'dd if="$disk" bs=1048576' in inner
+    assert '"$fz" --freeze "$target"' in inner
+    assert '"$fz" --unfreeze "$t"' in inner
+    assert "trap unfreeze_all EXIT HUP INT TERM" in inner
+    assert "findmnt" in inner
+
+    key_script, key_inner = LinuxSSHSource._disk_read_parts("/dev/mmcblk0", freeze=True)
+    assert key_inner == inner
+    assert 'sudo -n sh -c "$2"' in key_script
+    password_script, password_inner = LinuxSSHSource._disk_read_parts(
+        "/dev/mmcblk0", sudo_password=True, freeze=True,
+    )
+    assert password_inner == inner
+    assert "sudo -S -p '' sh -c \"$2\"" in password_script
+    shell = LinuxSSHSource.disk_read_shell("/dev/mmcblk0", sudo_password=True, freeze=True)
+    assert "secret" not in shell and "--freeze" in shell
+
+
+def test_password_source_rejects_bad_port():
+    from threading import Event
+
+    with pytest.raises(DiskStreamError, match="порт"):
+        next(LinuxSSHSource("rk3399", "user", 0, "secret").password_stream("true", Event()))
+
+
+def test_port_field_is_plain_line_edit_with_validator(monkeypatch, tmp_path):
+    from PySide6.QtGui import QValidator
+    from PySide6.QtWidgets import QApplication, QLineEdit
+
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    qt = QApplication.instance() or QApplication([])
+    monkeypatch.setattr("diskstream.app.settings_path", lambda: tmp_path / "DiskStream.ini")
+    monkeypatch.setattr("diskstream.app.enumerate_disks", lambda **_options: [])
+    from diskstream import app
+
+    window = app.MainWindow()
+    try:
+        assert type(window.source_port) is QLineEdit
+        assert type(window.ssh_port) is QLineEdit
+        assert window.source_port.text() == "22"
+        validator = window.source_port.validator()
+        assert validator is not None
+        assert validator.validate("22", 0)[0] == QValidator.State.Acceptable
+        assert validator.validate("70000", 0)[0] != QValidator.State.Acceptable
+        assert validator.validate("abc", 0)[0] == QValidator.State.Invalid
+        assert window.source_freeze.isChecked() is False
+    finally:
+        window.close()

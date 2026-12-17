@@ -83,9 +83,55 @@ class LinuxSSHSource:
         ]
 
     @staticmethod
+    def freeze_read_script() -> str:
+        """Root script: freeze writable filesystems, stream the disk, then thaw."""
+        return (
+            'disk=$1; '
+            'test -b "$disk" || { echo "Не найдено блочное устройство $disk." >&2; exit 1; }; '
+            'fz=$(command -v fsfreeze) || { echo "fsfreeze не найден (пакет util-linux)." >&2; exit 1; }; '
+            'frozen=""; '
+            'unfreeze_all() { for t in $frozen; do "$fz" --unfreeze "$t" 2>/dev/null; done; frozen=""; }; '
+            'trap unfreeze_all EXIT HUP INT TERM; '
+            'mounts=$(findmnt -rn -o TARGET,FSTYPE,OPTIONS); '
+            'old_ifs=$IFS; IFS="\n"; '
+            'for line in $mounts; do '
+            'IFS=" "; set -- $line; '
+            'target=$1; fstype=$2; opts=${3:-}; '
+            'case ",$opts," in *",ro,"*) continue;; esac; '
+            'case "$fstype" in ext2|ext3|ext4|btrfs|xfs|f2fs|vfat) ;; *) continue;; esac; '
+            'if "$fz" --freeze "$target" 2>/dev/null; then frozen="$target $frozen"; '
+            'else echo "Не удалось заморозить $target ($fstype)." >&2; fi; '
+            'done; '
+            'IFS=$old_ifs; '
+            'dd if="$disk" bs=1048576; rc=$?; '
+            'unfreeze_all; trap - EXIT HUP INT TERM; exit $rc'
+        )
+
+    @staticmethod
     def disk_read_script(disk_path: str, *, sudo_password: bool = False) -> str:
+        return LinuxSSHSource._disk_read_parts(disk_path, sudo_password=sudo_password)[0]
+
+    @staticmethod
+    def _disk_read_parts(disk_path: str, *, sudo_password: bool = False, freeze: bool = False) -> tuple[str, str]:
         if not re.fullmatch(r"/dev/[\w.-]+", disk_path):
             raise DiskStreamError("Ожидался путь к блочному диску на источнике.")
+        if freeze:
+            inner = LinuxSSHSource.freeze_read_script()
+            script = 'test -b "$1" || exit 1; '
+            script += 'command -v sudo >/dev/null 2>&1 || { echo "Для заморозки ФС нужен sudo." >&2; exit 1; }; '
+            if sudo_password:
+                # The SSH password is read from stdin so it never appears in remote argv.
+                script += (
+                    'IFS= read -r pw || exit 1; '
+                    'printf \'%s\\n\' "$pw" | sudo -S -p \'\' sh -c "$2" diskstream-inner "$1"'
+                )
+            else:
+                script += (
+                    'if sudo -n true 2>/dev/null; then '
+                    'exec sudo -n sh -c "$2" diskstream-inner "$1"; fi; '
+                    'echo "Для заморозки ФС нужен sudo без пароля или пароль SSH." >&2; exit 1'
+                )
+            return script, inner
         script = 'test -b "$1" || exit 1; '
         script += 'if test -r "$1"; then exec dd if="$1" bs=1048576; fi; '
         script += 'command -v sudo >/dev/null 2>&1 || { echo "Нет прав на чтение $1 и не найден sudo." >&2; exit 1; }; '
@@ -94,20 +140,23 @@ class LinuxSSHSource:
             # The SSH password is read from stdin so it never appears in remote argv.
             script += 'IFS= read -r pw || exit 1; printf \'%s\\n\' "$pw" | sudo -S -p \'\' dd if="$1" bs=1048576'
         else:
-            script += 'exec sudo -n dd if="$1" bs=1048576'
-        return script
+            script += 'echo "Нет прав на чтение $1; нужен sudo без пароля." >&2; exit 1'
+        return script, ""
 
     @classmethod
-    def disk_read_shell(cls, disk_path: str, *, sudo_password: bool = False) -> str:
-        return shlex.join([
-            "sh", "-c", cls.disk_read_script(disk_path, sudo_password=sudo_password),
-            "diskstream-read", disk_path,
-        ])
+    def disk_read_shell(cls, disk_path: str, *, sudo_password: bool = False, freeze: bool = False) -> str:
+        script, inner = cls._disk_read_parts(disk_path, sudo_password=sudo_password, freeze=freeze)
+        arguments = ["sh", "-c", script, "diskstream-read", disk_path]
+        if inner:
+            arguments.append(inner)
+        return shlex.join(arguments)
 
-    def read_command(self, disk_path: str) -> list[str]:
-        return self.command(self.disk_read_shell(disk_path))
+    def read_command(self, disk_path: str, *, freeze: bool = False) -> list[str]:
+        return self.command(self.disk_read_shell(disk_path, freeze=freeze))
 
     def password_stream(self, command: str, cancel: Event, *, idle_timeout: int = 60, stdin_secret: str = ""):
+        if not 1 <= self.port <= 65535:
+            raise DiskStreamError("Некорректный порт SSH.")
         target = self.target
         host = self.host.strip()
         if "@" in host:
