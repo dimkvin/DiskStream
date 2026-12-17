@@ -29,6 +29,8 @@ def test_ssh_stream_publishes_only_exact_size_without_local_privileges(tmp_path,
     disk = Disk("/dev/mmcblk0", "mmcblk0", 4096, 512, 512)
 
     class Source:
+        password = ""
+
         def disks(self):
             return [disk]
 
@@ -53,3 +55,61 @@ def test_ssh_stream_publishes_only_exact_size_without_local_privileges(tmp_path,
         assert lzma.decompress(final.read_bytes()) == b"x" * 4096
     else:
         assert final.read_bytes() == b"previous image"
+
+
+def test_password_read_takes_sudo_password_from_stdin_not_argv():
+    script = LinuxSSHSource.disk_read_script("/dev/mmcblk0", sudo_password=True)
+
+    assert 'dd if="$1" bs=1048576' in script
+    assert "sudo -S -p ''" in script
+    assert "read -r pw" in script
+    assert "exec sudo -n dd" in script
+    assert "sudo -S" not in LinuxSSHSource.disk_read_script("/dev/mmcblk0")
+
+
+def test_password_is_hidden_from_repr():
+    assert "secret" not in repr(LinuxSSHSource("rk3399", "user", 22, "secret"))
+
+
+class FakeChannel:
+    def __init__(self, stdout=b"", stderr=b"", status=0):
+        self._stdout = [stdout[i:i + 4] for i in range(0, len(stdout), 4)]
+        self._stderr = bytearray(stderr)
+        self._status = status
+
+    def recv_ready(self):
+        return bool(self._stdout)
+
+    def recv(self, size):
+        return self._stdout.pop(0)
+
+    def recv_stderr_ready(self):
+        return bool(self._stderr)
+
+    def recv_stderr(self, size):
+        chunk = bytes(self._stderr[:size])
+        del self._stderr[:size]
+        return chunk
+
+    def exit_status_ready(self):
+        return not self._stdout
+
+    @property
+    def eof_received(self):
+        return True
+
+    @property
+    def closed(self):
+        return False
+
+    def recv_exit_status(self):
+        return self._status
+
+
+def test_channel_output_streams_data_and_reports_sudo_failure():
+    from diskstream.remote_linux import RemoteCommandError, _channel_output
+    from threading import Event
+
+    assert b"".join(_channel_output(FakeChannel(b"image data"), Event(), 5)) == b"image data"
+    with pytest.raises(RemoteCommandError, match="sudo"):
+        list(_channel_output(FakeChannel(stderr=b"Sorry, try again.", status=1), Event(), 5))

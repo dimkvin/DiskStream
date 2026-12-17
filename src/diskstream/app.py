@@ -10,6 +10,7 @@ from PySide6.QtCore import QPoint, QRect, QRectF, Qt, Signal, QThread, QTimer
 from PySide6.QtGui import QBrush, QColor, QFont, QFontDatabase, QFontMetrics, QPainter, QPen, QPolygon
 from PySide6.QtWidgets import (
     QApplication,
+    QAbstractSpinBox,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -225,11 +226,11 @@ class FramelessTitleBar(QWidget):
         self.settings_button.setToolTip("Настройки")
         self.settings_button.setAccessibleName("Настройки DiskStream")
         self.settings_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.settings_button.setFixedSize(40, 40)
+        self.settings_button.setFixedSize(44, 44)
         self.settings_button.setStyleSheet(
-            "QToolButton { font-size: 23px; border: 1px solid #53687c; border-radius: 7px; "
-            "background: #253443; text-align: center; }"
-            "QToolButton:hover { background: #35495c; }"
+            "QToolButton { color: #cbd5df; font-size: 23px; border: 0; border-radius: 7px; "
+            "background: transparent; padding: 0; }"
+            "QToolButton:hover { color: #ffffff; background: #35495c; }"
         )
         layout.addWidget(self.settings_button)
 
@@ -1138,19 +1139,31 @@ class MainWindow(QMainWindow):
         operation_layout.addWidget(self.source_row)
 
         self.source_fields = QWidget()
-        source_fields = QHBoxLayout(self.source_fields)
+        source_fields = QGridLayout(self.source_fields)
         source_fields.setContentsMargins(0, 0, 0, 0)
         self.source_host = QLineEdit()
         self.source_host.setPlaceholderText("IP-адрес, имя хоста или SSH-псевдоним")
-        source_fields.addWidget(self.source_host, 2)
+        source_fields.addWidget(QLabel("Хост:"), 0, 0)
+        source_fields.addWidget(self.source_host, 0, 1)
         self.source_user = QLineEdit()
         self.source_user.setPlaceholderText("Пользователь (необязательно)")
-        source_fields.addWidget(self.source_user, 1)
+        source_fields.addWidget(QLabel("Пользователь:"), 1, 0)
+        source_fields.addWidget(self.source_user, 1, 1)
         self.source_port = QSpinBox()
+        self.source_port.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
+        self.source_port.setFixedWidth(100)
         self.source_port.setRange(1, 65535)
         self.source_port.setValue(22)
-        source_fields.addWidget(QLabel("Порт:"))
-        source_fields.addWidget(self.source_port)
+        source_fields.addWidget(QLabel("SSH-порт:"), 0, 2)
+        source_fields.addWidget(self.source_port, 0, 3)
+        self.source_password = QLineEdit()
+        self.source_password.setEchoMode(QLineEdit.EchoMode.Password)
+        self.source_password.setPlaceholderText("Пусто — вход по ключу")
+        self.source_password.setToolTip("Пароль SSH не сохраняется. Ключ хоста проверяется по known_hosts.")
+        source_fields.addWidget(QLabel("Пароль SSH:"), 1, 2)
+        source_fields.addWidget(self.source_password, 1, 3, 1, 2)
+        source_fields.setColumnStretch(1, 2)
+        source_fields.setColumnStretch(4, 1)
         self.source_fields.hide()
         operation_layout.addWidget(self.source_fields)
 
@@ -1329,9 +1342,10 @@ class MainWindow(QMainWindow):
 
         self.local_page[1].textChanged.connect(self._storage_settings_changed)
         self.read_source.currentIndexChanged.connect(self._source_mode_changed)
-        self.source_host.textChanged.connect(self._source_address_changed)
-        self.source_user.textChanged.connect(self._source_address_changed)
-        self.source_port.valueChanged.connect(self._source_address_changed)
+        for endpoint_changed in (self.source_host.textChanged, self.source_user.textChanged, self.source_port.valueChanged):
+            endpoint_changed.connect(self.source_password.clear)
+            endpoint_changed.connect(self._source_address_changed)
+        self.source_password.textChanged.connect(self._source_address_changed)
         self.storage_group.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self._apply_styles()
         self.set_mode("read")
@@ -2104,7 +2118,10 @@ class MainWindow(QMainWindow):
         return self.read_button.isChecked() and self.read_source.currentData() == "linux-ssh"
 
     def _linux_source(self) -> LinuxSSHSource:
-        return LinuxSSHSource(self.source_host.text().strip(), self.source_user.text().strip(), self.source_port.value())
+        return LinuxSSHSource(
+            self.source_host.text().strip(), self.source_user.text().strip(),
+            self.source_port.value(), self.source_password.text(),
+        )
 
     def _source_address_changed(self, *_):
         self.scanned_source = None
@@ -2398,12 +2415,13 @@ class MainWindow(QMainWindow):
         try:
             source = self._linux_source() if self._using_linux_source() else None
             custom_tools = self.settings.windows_tools_folder if os.name == "nt" and source is None else ""
-            if source is not None:
+            if source is not None and not source.password:
                 require_commands("ssh")
-            elif os.name != "nt":
-                require_commands("dd", "lsblk")
-            elif not custom_tools:
-                require_commands("dd")
+            elif source is None:
+                if os.name != "nt":
+                    require_commands("dd", "lsblk")
+                elif not custom_tools:
+                    require_commands("dd")
             xz_command = self._xz_command()
             if source is None and not self.privileged_client.ready:
                 auth_name = "UAC" if os.name == "nt" else "Polkit"

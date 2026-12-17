@@ -11,6 +11,7 @@ authors = [
     { name = "OpenAI ChatGPT" }
 ]
 dependencies = [
+    "paramiko>=3.5",
     "PySide6>=6.8",
 ]
 
