@@ -8,7 +8,8 @@ from pathlib import Path
 
 from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt, Signal, QThread, QTimer
 from PySide6.QtGui import (
-    QBrush, QColor, QFont, QFontDatabase, QFontMetrics, QIcon, QIntValidator, QPainter, QPen, QPixmap, QPolygon, QShortcut,
+    QBrush, QColor, QFont, QFontDatabase, QFontMetrics, QIcon, QIntValidator, QLinearGradient,
+    QPainter, QPen, QPixmap, QPolygon, QShortcut,
 )
 from PySide6.QtWidgets import (
     QApplication,
@@ -762,9 +763,14 @@ class DiskMapWidget(QWidget):
             color = self.PART_COLORS[idx % len(self.PART_COLORS)]
             rect = bar.adjusted(0, 0, 0, 0)
             rect.setLeft(int(x1))
-            rect.setWidth(max(1, int(width)))
+            rect.setWidth(max(1, int(x2) - int(x1)))
+            face = QLinearGradient(0, rect.top(), 0, rect.bottom())
+            face.setColorAt(0, color.darker(155))
+            face.setColorAt(0.35, color.darker(245))
+            face.setColorAt(0.92, color.darker(360))
+            face.setColorAt(1, color.darker(210))
             painter.setPen(QPen(color, 1))
-            painter.setBrush(color.darker(260))
+            painter.setBrush(face)
             painter.drawRect(rect)
             painter.fillRect(rect.left(), rect.top(), rect.width(), 3, color)
 
@@ -775,6 +781,11 @@ class DiskMapWidget(QWidget):
                 overlap_rect = QRectF(ox1, bar.top(), ox2 - ox1, bar.height())
                 painter.fillRect(overlap_rect, QColor("#743946"))
                 painter.fillRect(overlap_rect, QBrush(QColor("#c77586"), Qt.BrushStyle.BDiagPattern))
+
+            if rect.width() >= 5:
+                edge = QColor("#ff8395") if idx in overlaps and overlaps[idx][0] == p_start else color
+                painter.fillRect(rect.left(), rect.top(), 1, rect.height(), QColor("#090e20"))
+                painter.fillRect(rect.left() + 1, rect.top(), 1, rect.height(), edge)
 
             self._partition_hits.append((idx, rect))
             hovered = idx == self._hovered_partition

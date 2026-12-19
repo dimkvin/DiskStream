@@ -158,6 +158,39 @@ class Terminal:
             return f"< {widget.text()} >"
         return f"{label}: {text}"
 
+    def draw_map(self, m, row, width):
+        """Use the Qt map's scale for both partition labels and the range below them."""
+        bar = m._bar_rect()
+        conflicts = m._write_overlaps()
+        self.put(row, 1, "·" * width)
+        self.put(row + 1, 1, "─" * width)
+        for begin, end, x, span in m._visual_segments():
+            left = round((x - bar.left()) * width / bar.width())
+            right = round((x + span - bar.left()) * width / bar.width())
+            size = right - left
+            if size <= 0:
+                continue
+            index = next((i for i, part in enumerate(m.disk.partitions)
+                          if part.start_lba <= begin and end <= part.end_lba_exclusive), None)
+            if index is not None:
+                name = m.disk.partitions[index].name
+                if len(name) + 2 > size:
+                    name = f"#{index + 1}" if size >= 4 else ""
+                tile = "▌" + name.center(size - 2, "═") + "▐" if size > 1 else "█"
+                self.put(row, left + 1, tile, (1, 3, 2)[index % 3], size)
+            a, b = max(begin, m.start_lba), min(end, m.end_lba_exclusive)
+            if a >= b:
+                continue
+            start = left + (a - begin) * size // (end - begin)
+            stop = left + ((b - begin) * size + end - begin - 1) // (end - begin)
+            conflict = index is not None and m.mode == "write"
+            color = 4 if conflict else (1 if m.mode == "read" else 2)
+            self.put(row + 1, start + 1, ("╳" if conflict else "━") * (stop - start), color)
+        names = ", ".join(f"#{i+1} {part.name}" for i, part in enumerate(m.disk.partitions)
+                          if not conflicts or i in conflicts)
+        caption = "Перезапись: " if conflicts else "Разделы: "
+        self.put(row + 2, 1, caption + (names or "нет"), 4 if conflicts else 0)
+
     def draw(self, w):
         self.screen.erase()
         height, width = self.screen.getmaxyx()
@@ -178,7 +211,7 @@ class Terminal:
         self.put(2, half + 2, "КУДА · " + ("ОБРАЗ" if reading else "ДИСК"), 3)
         row = 4 + max(len(left), len(right))
         index = 0
-        for group, y, x in ((left, 3, 1), (right, 3, half + 2), (controls, row + 3, 1)):
+        for group, y, x in ((left, 3, 1), (right, 3, half + 2), (controls, row + 4, 1)):
             for pos, (label, widget) in enumerate(group):
                 self.put(y + pos, x, self.value(label, widget), 1 if widget.isEnabled() else 0,
                          half - 3 if group is not controls else width - 3, index == self.focus and not busy)
@@ -186,20 +219,7 @@ class Terminal:
         disk = w.current_disk()
         if disk:
             self.put(row, 1, f"{disk.path} · {w.route_summary.text()} · {disk.partition_table}", 1)
-            m = w.disk_map
-            width_map = width - 3
-            self.put(row + 1, 1, "─" * width_map)
-            if m.end_lba_exclusive > m.start_lba:
-                start = m.start_lba * width_map // max(1, disk.sectors)
-                end = min(width_map, (m.end_lba_exclusive * width_map + disk.sectors - 1) // max(1, disk.sectors))
-                self.put(row + 1, start + 1, "━" * (end - start), 1 if reading else 2)
-            conflicts = m._write_overlaps()
-            for a, b in conflicts.values():
-                start = a * width_map // max(1, disk.sectors)
-                end = (b * width_map + disk.sectors - 1) // max(1, disk.sectors)
-                self.put(row + 1, start + 1, "╳" * (end - start), 4)
-            names = ", ".join(part.name for i, part in enumerate(disk.partitions) if not conflicts or i in conflicts)
-            self.put(row + 2, 1, ("Перезапись: " if conflicts else "Разделы: ") + names, 4 if conflicts else 0)
+            self.draw_map(w.disk_map, row + 1, width - 3)
         status = w.privilege_status.text()
         if w.source_scan is not None:
             status = w.source_scan_label.text()

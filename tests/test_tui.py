@@ -6,7 +6,7 @@ if not sys.platform.startswith("linux"):
     pytest.skip("Linux terminal client", allow_module_level=True)
 
 from diskstream import app, tui
-from diskstream.core import Disk
+from diskstream.core import Disk, Partition
 
 
 class Screen:
@@ -53,6 +53,30 @@ def test_terminal_route_and_password(monkeypatch, tmp_path):
         assert window.disk_map._write_overlaps() == {}
     finally:
         window.close()
+
+
+def test_terminal_partition_faces_and_write_range_are_separate(monkeypatch):
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    monkeypatch.setattr(tui.curses, "has_colors", lambda: False)
+    qt = app.QApplication.instance() or app.QApplication([])
+    m = app.DiskMapWidget()
+    m.set_disk(Disk("/dev/sda", "sda", 512000, 512, 4096, partitions=(
+        Partition("/dev/sda1", "sda1", 1, 9, 4608),
+        Partition("/dev/sda2", "sda2", 10, 800, 409600),
+    )))
+    screen = Screen([])
+    terminal = tui.Terminal(screen)
+    m.set_mode("write")
+    m.set_write_range(9, 1)
+    terminal.draw_map(m, 1, 77)
+    tiles = [s for s in screen.text if s.startswith("▌")]
+    assert len(tiles) == 2 and "sda1" in tiles[0] and "sda2" in tiles[1]
+    assert any("╳" in line for line in screen.text)
+    assert screen.text[-1] == "Перезапись: #1 sda1"
+    screen.erase()
+    m.set_write_range(810, 190)
+    terminal.draw_map(m, 1, 77)
+    assert not any("╳" in line for line in screen.text)
 
 
 @pytest.mark.parametrize("keys, accepted", [
