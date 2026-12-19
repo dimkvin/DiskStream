@@ -74,7 +74,11 @@ def test_main_window_keeps_both_forms_open_and_footer_outside_scroll(monkeypatch
         qt.processEvents()
         assert window.storage_group.content.isVisible()
         assert window.operation_group.content.isVisible()
-        assert window.storage_group.y() < window.operation_group.y()
+        assert window.operation_group.x() < window.storage_group.x()
+        assert window.route_arrow.text() == "→"
+        assert window.storage_group.isAncestorOf(window.image_selection_stack)
+        assert window.operation_group.isAncestorOf(window.disk_combo)
+        assert window.map_panel.y() > window.storage_group.geometry().bottom()
         assert window.forms_scroll.verticalScrollBar().maximum() == 0
         assert window.mode_switch.geometry().bottom() < window.forms_scroll.y()
         assert window.start_button.text() == "Создать образ"
@@ -88,6 +92,8 @@ def test_main_window_keeps_both_forms_open_and_footer_outside_scroll(monkeypatch
         window.write_button.click()
         qt.processEvents()
         assert window.start_button.text() == "Записать образ на диск"
+        assert window.storage_group.x() < window.operation_group.x()
+        assert window.route_arrow.text() == "→"
         assert window.image_label.text() == "Готовый образ:"
         assert window.lba0_checkbox.isChecked()
         assert window.disk_map.start_lba == window.disk_map.end_lba_exclusive
@@ -96,6 +102,8 @@ def test_main_window_keeps_both_forms_open_and_footer_outside_scroll(monkeypatch
 
         window.resize(780, 600)
         qt.processEvents()
+        assert window.storage_group.y() < window.operation_group.y()
+        assert window.route_arrow.text() == "↓"
         assert window.forms_scroll.verticalScrollBar().maximum() > 0
         assert window.forms_scroll.horizontalScrollBar().maximum() == 0
         assert not window.forms_scroll.isAncestorOf(window.start_button)
@@ -256,6 +264,9 @@ def test_ssh_source_button_connects_and_confirms_disconnect(monkeypatch, tmp_pat
         window._update_source_scan_status()
         assert window.refresh_disks_btn.text() == "Подключено"
         assert window.refresh_disks_btn.isChecked()
+        assert window.source_summary.isVisible()
+        assert not window.source_fields.isVisible()
+        assert window.source_freeze.isVisible()
 
         monkeypatch.setattr(
             app.QMessageBox, "question", lambda *args, **kwargs: app.QMessageBox.StandardButton.No,
@@ -273,6 +284,7 @@ def test_ssh_source_button_connects_and_confirms_disconnect(monkeypatch, tmp_pat
         assert window.source_client is None
         assert window.scanned_source is None
         assert window.refresh_disks_btn.text() == "Подключить"
+        assert window.source_fields.isVisible()
         assert not window.refresh_disks_btn.isChecked()
     finally:
         window.close()

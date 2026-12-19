@@ -104,14 +104,13 @@ def test_primary_sections_have_large_bordered_headers():
     assert 'font-size: 19px; font-weight: 700;' in section_source
 
 
-def test_description_and_privilege_state_share_a_bordered_header_panel():
+def test_privilege_state_and_retry_action_share_the_header():
     title_bar = next(
         node for node in TREE.body
         if isinstance(node, ast.ClassDef) and node.name == "FramelessTitleBar"
     )
     title_source = ast.get_source_segment(SOURCE, title_bar) or ""
     assert 'self.info_panel.setObjectName("headerInfoPanel")' in title_source
-    assert "self.description = QLabel(" in title_source
     assert "self.privilege_status = QLabel(" in title_source
     assert "self.privilege_retry_button = QPushButton(" in title_source
     assert "self.windows_ssh_notice = QLabel(" in title_source
@@ -142,19 +141,10 @@ def test_frameless_header_keeps_the_window_draggable_and_closable():
     assert "self.size_grip.raise_()" in SOURCE
 
 
-def test_storage_image_selector_is_in_the_storage_group():
-    storage_constructor = SOURCE.index('self.storage_group = FormSection')
-    operation_constructor = SOURCE.index('forms_layout.addWidget(self.operation_group)')
-    image_row = SOURCE.index('image_row = QHBoxLayout()')
-    assert storage_constructor < image_row < operation_constructor
-
 def test_storage_form_uses_a_compact_height_for_local_directories():
     storage_changed = METHODS["_storage_changed"]
     text = ast.get_source_segment(SOURCE, storage_changed) or ""
     assert "self._fit_storage_page()" in text
-    assert 'storage_type_label.setFixedWidth(145)' in SOURCE
-    assert 'field_label.setFixedWidth(145)' in SOURCE
-    assert 'image_label.setFixedWidth(145)' in SOURCE
 
 
 def test_text_inputs_have_readable_foreground_and_local_focus_accent():
@@ -163,7 +153,7 @@ def test_text_inputs_have_readable_foreground_and_local_focus_accent():
     assert "background-color: #101923" in styles
     assert "border: 1px solid #536577" in styles
     assert "QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QPlainTextEdit:focus" in styles
-    assert "border-left-color: #86c7f5" in styles
+    assert "border-left-color: #16ffe6" in styles
     assert "border: 1px solid #394b5b" in styles
     assert "input_widget.setStyleSheet(input_style)" in styles
     assert "input_widget.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)" in styles

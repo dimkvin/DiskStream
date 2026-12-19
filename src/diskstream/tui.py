@@ -1,0 +1,293 @@
+"""Linux terminal view. Reuse the Qt form state, validation and operation lifecycle."""
+
+import curses
+import textwrap
+
+from PySide6.QtWidgets import QApplication, QCheckBox, QComboBox, QLineEdit, QMessageBox
+
+from .app import MainWindow, WINDOW_TITLE
+
+
+def _plain(text):
+    return "".join(char if char.isprintable() else " " for char in str(text))
+
+
+class Terminal:
+    def __init__(self, screen):
+        self.screen = screen
+        self.focus = 0
+        self.colors = [0, curses.A_BOLD, curses.A_BOLD, curses.A_REVERSE, curses.A_BOLD]
+        if curses.has_colors():
+            for index, color in enumerate((curses.COLOR_CYAN, curses.COLOR_MAGENTA,
+                                           curses.COLOR_GREEN, curses.COLOR_RED), 1):
+                curses.init_pair(index, color, curses.COLOR_BLACK)
+                self.colors[index] = curses.color_pair(index) | curses.A_BOLD
+
+    def put(self, y, x, text, color=0, width=None, active=False):
+        height, columns = self.screen.getmaxyx()
+        limit = min(columns - x - 1, width or columns)
+        if 0 <= y < height and limit > 0:
+            style = self.colors[color] | (curses.A_REVERSE if active else 0)
+            try:
+                self.screen.addnstr(y, x, _plain(text), limit, style)
+            except curses.error:
+                pass  # A resize or a double-width glyph reached the last column.
+
+    def key(self, timeout=-1):
+        self.screen.timeout(timeout)
+        try:
+            return self.screen.get_wch()
+        except curses.error:
+            return None
+
+    def notice(self, title, text, confirm=False):
+        offset = 0
+        while True:
+            height, width = self.screen.getmaxyx()
+            lines = [line for paragraph in text.splitlines()
+                     for line in (textwrap.wrap(_plain(paragraph), max(1, width - 5)) or [""])]
+            page = max(1, height - 5)
+            limit = max(0, len(lines) - page)
+            offset = min(max(offset, 0), limit)
+            self.screen.erase()
+            self.put(0, 2, title, 4 if confirm else 1)
+            for row, line in enumerate(lines[offset:offset + page], 2):
+                self.put(row, 2, line)
+            hint = "Esc: отмена   Y: подтвердить" if confirm else "Enter: закрыть"
+            self.put(height - 2, 2, "↓ Далее   Esc: закрыть" if offset < limit else hint, 3)
+            key = self.key()
+            if key in (curses.KEY_DOWN, curses.KEY_NPAGE):
+                offset += page
+            elif key in (curses.KEY_UP, curses.KEY_PPAGE):
+                offset -= page
+            elif key in ("\x1b", "\x03", "n", "N", "\n", "\r"):
+                return False
+            elif confirm and key in ("Y", "y") and offset == limit and height >= 8 and width >= 40:
+                return True
+
+    def warning(self, parent, title, text, *buttons):
+        accepted = self.notice(title, text, bool(buttons))
+        return QMessageBox.StandardButton.Yes if accepted else QMessageBox.StandardButton.No
+
+    information = critical = question = warning
+
+    def edit(self, label, field):
+        secret = field.echoMode() == QLineEdit.EchoMode.Password
+        value = "" if secret else field.text()
+        while True:
+            height, width = self.screen.getmaxyx()
+            self.screen.erase()
+            self.put(1, 2, label, 1)
+            display = "*" * len(value) if secret else value
+            self.put(3, 2, display[-max(1, width - 6):] + "█", 3)
+            self.put(height - 2, 2, "Enter: принять   Ctrl+U: очистить   Esc: отмена", 1)
+            key = self.key()
+            if key in ("\x1b", "\x03"):
+                return
+            if key in ("\n", "\r", curses.KEY_ENTER):
+                field.setText(value)
+                return
+            if key in (curses.KEY_BACKSPACE, "\b", "\x7f"):
+                value = value[:-1]
+            elif key == "\x15":
+                value = ""
+            elif isinstance(key, str) and key.isprintable():
+                value += key
+
+    def choose(self, label, combo):
+        index = max(0, combo.currentIndex())
+        while combo.count():
+            height, _ = self.screen.getmaxyx()
+            self.screen.erase()
+            self.put(0, 2, label, 1)
+            page = max(1, height - 5)
+            first = max(0, index - page + 1)
+            for pos in range(first, min(first + page, combo.count())):
+                self.put(2 + pos - first, 2, combo.itemText(pos), 1, active=pos == index)
+            self.put(height - 2, 2, "↑↓ Выбор   Enter: принять   Esc: отмена", 3)
+            key = self.key()
+            if key in ("\x1b", "\x03"):
+                return
+            if key in ("\n", "\r", curses.KEY_ENTER):
+                combo.setCurrentIndex(index)
+                return
+            if key in (curses.KEY_UP, curses.KEY_DOWN):
+                index = (index + (1 if key == curses.KEY_DOWN else -1)) % combo.count()
+
+    @staticmethod
+    def fields(w):
+        reading = w.read_button.isChecked()
+        disk = [("Источник", w.read_source)] if reading else []
+        if w._using_linux_source():
+            if w.scanned_source is None:
+                disk += [("Хост", w.source_host), ("Порт", w.source_port),
+                         ("Логин", w.source_user), ("Пароль", w.source_password)]
+            disk.append(("Заморозить ФС", w.source_freeze))
+        else:
+            disk.append(("Показать loop", w.show_loop_checkbox))
+        disk += [("", w.refresh_disks_btn), ("Диск", w.disk_combo)]
+        image = [("Хранилище", w.storage_kind)]
+        kind = w.storage_kind.currentData()
+        if kind == "ssh":
+            image += [("Хост", w.ssh_host), ("Порт", w.ssh_port), ("Логин", w.ssh_user),
+                      ("Каталог", w.ssh_directory), ("", w.ssh_test_button)]
+        elif kind == "smb":
+            image += [("Ресурс", w.smb_share), ("Логин", w.smb_username), ("Пароль", w.smb_password),
+                      ("Домен", w.smb_domain), ("", w.smb_disconnect_button if w.smb_mountpoint else w.smb_connect_button)]
+        else:
+            image.append(("Каталог", w.local_page[1]))
+        image.append(("Образ", w.output_name if reading else w.image_combo))
+        if not reading:
+            image.append(("", w.refresh_images_btn))
+        controls = ([("Начальный LBA", w.read_start), ("Конечный LBA", w.read_end),
+                     ("Сжатие", w.compression_combo)] if reading else
+                    [("С начала диска", w.lba0_checkbox), ("Начальный LBA", w.write_start),
+                     ("Конечный LBA", w.write_end)])
+        controls.append(("Резервная GPT", w.clone_gpt_checkbox))
+        return (disk, image, controls) if reading else (image, disk, controls)
+
+    @staticmethod
+    def value(label, widget):
+        if isinstance(widget, QLineEdit):
+            text = "••••" if widget.echoMode() == QLineEdit.EchoMode.Password and widget.text() else widget.displayText()
+        elif isinstance(widget, QComboBox):
+            text = widget.currentText() + " ▾"
+        elif isinstance(widget, QCheckBox):
+            return ("[×] " if widget.isChecked() else "[ ] ") + label
+        else:
+            return f"< {widget.text()} >"
+        return f"{label}: {text}"
+
+    def draw(self, w):
+        self.screen.erase()
+        height, width = self.screen.getmaxyx()
+        busy = w.active_worker is not None
+        if height < 24 or width < 80:
+            self.put(0, 0, "Нужно 80×24. F10: выход   Esc: отмена операции", 4)
+            return None
+        left, right, controls = self.fields(w)
+        items = left + right + controls
+        self.focus %= len(items)
+        reading = w.read_button.isChecked()
+        self.put(0, 1, WINDOW_TITLE, 1)
+        self.put(0, 25, "[F2] Чтение", 1, active=reading)
+        self.put(0, 40, "[F3] Запись", 2, active=not reading)
+        half = width // 2
+        self.put(2, 1, "ОТКУДА · " + ("ДИСК" if reading else "ОБРАЗ"), 3)
+        self.put(2, half - 2, "──→", 1)
+        self.put(2, half + 2, "КУДА · " + ("ОБРАЗ" if reading else "ДИСК"), 3)
+        row = 4 + max(len(left), len(right))
+        index = 0
+        for group, y, x in ((left, 3, 1), (right, 3, half + 2), (controls, row + 3, 1)):
+            for pos, (label, widget) in enumerate(group):
+                self.put(y + pos, x, self.value(label, widget), 1 if widget.isEnabled() else 0,
+                         half - 3 if group is not controls else width - 3, index == self.focus and not busy)
+                index += 1
+        disk = w.current_disk()
+        if disk:
+            self.put(row, 1, f"{disk.path} · {w.route_summary.text()} · {disk.partition_table}", 1)
+            m = w.disk_map
+            width_map = width - 3
+            self.put(row + 1, 1, "─" * width_map)
+            if m.end_lba_exclusive > m.start_lba:
+                start = m.start_lba * width_map // max(1, disk.sectors)
+                end = min(width_map, (m.end_lba_exclusive * width_map + disk.sectors - 1) // max(1, disk.sectors))
+                self.put(row + 1, start + 1, "━" * (end - start), 1 if reading else 2)
+            conflicts = m._write_overlaps()
+            for a, b in conflicts.values():
+                start = a * width_map // max(1, disk.sectors)
+                end = (b * width_map + disk.sectors - 1) // max(1, disk.sectors)
+                self.put(row + 1, start + 1, "╳" * (end - start), 4)
+            names = ", ".join(part.name for i, part in enumerate(disk.partitions) if not conflicts or i in conflicts)
+            self.put(row + 2, 1, ("Перезапись: " if conflicts else "Разделы: ") + names, 4 if conflicts else 0)
+        status = w.privilege_status.text()
+        if w.source_scan is not None:
+            status = w.source_scan_label.text()
+        elif w.scanned_source:
+            status = w.source_summary.text()
+        if w.storage_kind.currentData() in {"ssh", "smb"} and w.source_scan is None:
+            status = (w.ssh_status if w.storage_kind.currentData() == "ssh" else w.smb_status).text()
+        if w.privileged_client.state == "failed" and not w._using_linux_source():
+            status = w.privilege_status.text()
+        self.put(height - 4, 1, w.validation_notice.text() or status, 4 if w.validation_notice.text() else 0)
+        self.put(height - 3, 1, f"{w.progress.value()}%   Esc: остановить" if busy else
+                 f"[F9] {w.start_button.text()}    [F6] Запросить права", 3 if reading else 2)
+        self.put(height - 1, 1, "Tab / ↑↓: поле   Enter: изменить   F4: журнал   F10: выход", 1)
+        return items[self.focus]
+
+    def loop(self, w):
+        while True:
+            QApplication.processEvents()
+            item = self.draw(w)
+            key = self.key(120)
+            if key is None:
+                continue
+            if w.active_worker is not None:
+                if key in ("\x1b", "\x03"):
+                    w.cancel_operation()
+                continue
+            if key in (curses.KEY_F10, "q", "\x03"):
+                if w.ssh_test_worker and w.ssh_test_worker.isRunning():
+                    continue
+                if w.close():
+                    return 0
+            elif key == curses.KEY_F4:
+                self.notice("Журнал", w.log.toPlainText() or "Нет сообщений")
+            elif item is None:
+                continue
+            elif key in (curses.KEY_F2, curses.KEY_F3):
+                w.set_mode("read" if key == curses.KEY_F2 else "write")
+                self.focus = 0
+            elif key == curses.KEY_F6:
+                w.start_privileged_service()
+            elif key == curses.KEY_F9:
+                if not w._using_linux_source() and not w.privileged_client.ready:
+                    self.notice("Доступ к дискам", "Запроси права через F6 и подтверди запрос Polkit.")
+                else:
+                    w.start_operation()
+            elif key in ("\t", curses.KEY_DOWN, curses.KEY_UP, curses.KEY_BTAB):
+                self.focus += -1 if key in (curses.KEY_UP, curses.KEY_BTAB) else 1
+            elif key in ("\n", "\r", " ", curses.KEY_ENTER):
+                label, widget = item
+                if not widget.isEnabled():
+                    continue
+                if isinstance(widget, QLineEdit):
+                    if not widget.isReadOnly():
+                        self.edit(label, widget)
+                        if widget is w.local_page[1]:
+                            w.refresh_images()
+                        else:
+                            widget.editingFinished.emit()
+                elif isinstance(widget, QComboBox):
+                    self.choose(label, widget)
+                else:
+                    widget.click()
+
+
+def run():
+    qt = QApplication(["diskstream", "-platform", "offscreen"])
+    qt.setQuitOnLastWindowClosed(False)
+
+    def session(screen):
+        curses.raw()
+        try:
+            curses.curs_set(0)
+        except curses.error:
+            pass
+        terminal = Terminal(screen)
+
+        class Controller(MainWindow):
+            messages = terminal
+
+            def _confirm_host_key(self, error):
+                return terminal.notice(
+                    "Новый SSH-ключ хоста",
+                    f"{error.host} · {error.key_type}\n{error.fingerprint}\n"
+                    "Сверь отпечаток с сервером. Добавить ключ в ~/.ssh/known_hosts?",
+                    confirm=True,
+                )
+
+        controller = Controller()
+        return terminal.loop(controller)
+
+    return curses.wrapper(session)
