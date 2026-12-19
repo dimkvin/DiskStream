@@ -5,6 +5,7 @@ import textwrap
 
 from PySide6.QtWidgets import QApplication, QCheckBox, QComboBox, QLineEdit, QMessageBox
 
+from .i18n import tr
 from .app import MainWindow, WINDOW_TITLE
 
 
@@ -53,8 +54,8 @@ class Terminal:
             self.put(0, 2, title, 4 if confirm else 1)
             for row, line in enumerate(lines[offset:offset + page], 2):
                 self.put(row, 2, line)
-            hint = "Esc: отмена   Y: подтвердить" if confirm else "Enter: закрыть"
-            self.put(height - 2, 2, "↓ Далее   Esc: закрыть" if offset < limit else hint, 3)
+            hint = tr("Esc: отмена   Y: подтвердить") if confirm else tr("Enter: закрыть")
+            self.put(height - 2, 2, tr("↓ Далее   Esc: закрыть") if offset < limit else hint, 3)
             key = self.key()
             if key in (curses.KEY_DOWN, curses.KEY_NPAGE):
                 offset += page
@@ -80,7 +81,7 @@ class Terminal:
             self.put(1, 2, label, 1)
             display = "*" * len(value) if secret else value
             self.put(3, 2, display[-max(1, width - 6):] + "█", 3)
-            self.put(height - 2, 2, "Enter: принять   Ctrl+U: очистить   Esc: отмена", 1)
+            self.put(height - 2, 2, tr("Enter: принять   Ctrl+U: очистить   Esc: отмена"), 1)
             key = self.key()
             if key in ("\x1b", "\x03"):
                 return
@@ -104,7 +105,7 @@ class Terminal:
             first = max(0, index - page + 1)
             for pos in range(first, min(first + page, combo.count())):
                 self.put(2 + pos - first, 2, combo.itemText(pos), 1, active=pos == index)
-            self.put(height - 2, 2, "↑↓ Выбор   Enter: принять   Esc: отмена", 3)
+            self.put(height - 2, 2, tr("↑↓ Выбор   Enter: принять   Esc: отмена"), 3)
             key = self.key()
             if key in ("\x1b", "\x03"):
                 return
@@ -117,33 +118,33 @@ class Terminal:
     @staticmethod
     def fields(w):
         reading = w.read_button.isChecked()
-        disk = [("Источник", w.read_source)] if reading else []
+        disk = [(tr("Источник"), w.read_source)] if reading else []
         if w._using_linux_source():
             if w.scanned_source is None:
-                disk += [("Хост", w.source_host), ("Порт", w.source_port),
-                         ("Логин", w.source_user), ("Пароль", w.source_password)]
-            disk.append(("Заморозить ФС", w.source_freeze))
+                disk += [(tr("Хост"), w.source_host), (tr("Порт"), w.source_port),
+                         (tr("Логин"), w.source_user), (tr("Пароль"), w.source_password)]
+            disk.append((tr("Заморозить ФС"), w.source_freeze))
         else:
-            disk.append(("Показать loop", w.show_loop_checkbox))
-        disk += [("", w.refresh_disks_btn), ("Диск", w.disk_combo)]
-        image = [("Хранилище", w.storage_kind)]
+            disk.append((tr("Показать loop"), w.show_loop_checkbox))
+        disk += [("", w.refresh_disks_btn), (tr("Диск"), w.disk_combo)]
+        image = [(tr("Хранилище"), w.storage_kind)]
         kind = w.storage_kind.currentData()
         if kind == "ssh":
-            image += [("Хост", w.ssh_host), ("Порт", w.ssh_port), ("Логин", w.ssh_user),
-                      ("Каталог", w.ssh_directory), ("", w.ssh_test_button)]
+            image += [(tr("Хост"), w.ssh_host), (tr("Порт"), w.ssh_port), (tr("Логин"), w.ssh_user),
+                      (tr("Каталог"), w.ssh_directory), ("", w.ssh_test_button)]
         elif kind == "smb":
-            image += [("Ресурс", w.smb_share), ("Логин", w.smb_username), ("Пароль", w.smb_password),
-                      ("Домен", w.smb_domain), ("", w.smb_disconnect_button if w.smb_mountpoint else w.smb_connect_button)]
+            image += [(tr("Ресурс"), w.smb_share), (tr("Логин"), w.smb_username), (tr("Пароль"), w.smb_password),
+                      (tr("Домен"), w.smb_domain), ("", w.smb_disconnect_button if w.smb_mountpoint else w.smb_connect_button)]
         else:
-            image.append(("Каталог", w.local_page[1]))
-        image.append(("Образ", w.output_name if reading else w.image_combo))
+            image.append((tr("Каталог"), w.local_page[1]))
+        image.append((tr("Образ"), w.output_name if reading else w.image_combo))
         if not reading:
             image.append(("", w.refresh_images_btn))
-        controls = ([("Начальный LBA", w.read_start), ("Конечный LBA", w.read_end),
-                     ("Сжатие", w.compression_combo)] if reading else
-                    [("С начала диска", w.lba0_checkbox), ("Начальный LBA", w.write_start),
-                     ("Конечный LBA", w.write_end)])
-        controls.append(("Резервная GPT", w.clone_gpt_checkbox))
+        controls = ([(tr("Начальный LBA"), w.read_start), (tr("Конечный LBA"), w.read_end),
+                     (tr("Сжатие"), w.compression_combo)] if reading else
+                    [(tr("С начала диска"), w.lba0_checkbox), (tr("Начальный LBA"), w.write_start),
+                     (tr("Конечный LBA"), w.write_end)])
+        controls.append((tr("Резервная GPT"), w.clone_gpt_checkbox))
         return (disk, image, controls) if reading else (image, disk, controls)
 
     @staticmethod
@@ -188,27 +189,27 @@ class Terminal:
             self.put(row + 1, start + 1, ("╳" if conflict else "━") * (stop - start), color)
         names = ", ".join(f"#{i+1} {part.name}" for i, part in enumerate(m.disk.partitions)
                           if not conflicts or i in conflicts)
-        caption = "Перезапись: " if conflicts else "Разделы: "
-        self.put(row + 2, 1, caption + (names or "нет"), 4 if conflicts else 0)
+        caption = tr("Перезапись: ") if conflicts else tr("Разделы: ")
+        self.put(row + 2, 1, caption + (names or tr("нет")), 4 if conflicts else 0)
 
     def draw(self, w):
         self.screen.erase()
         height, width = self.screen.getmaxyx()
         busy = w.active_worker is not None
         if height < 24 or width < 80:
-            self.put(0, 0, "Нужно 80×24. F10: выход   Esc: отмена операции", 4)
+            self.put(0, 0, tr("Нужно 80×24. F10: выход   Esc: отмена операции"), 4)
             return None
         left, right, controls = self.fields(w)
         items = left + right + controls
         self.focus %= len(items)
         reading = w.read_button.isChecked()
         self.put(0, 1, WINDOW_TITLE, 1)
-        self.put(0, 25, "[F2] Чтение", 1, active=reading)
-        self.put(0, 40, "[F3] Запись", 2, active=not reading)
+        self.put(0, 25, tr("[F2] Чтение"), 1, active=reading)
+        self.put(0, 40, tr("[F3] Запись"), 2, active=not reading)
         half = width // 2
-        self.put(2, 1, "ОТКУДА · " + ("ДИСК" if reading else "ОБРАЗ"), 3)
+        self.put(2, 1, tr("ОТКУДА · ") + (tr("ДИСК") if reading else tr("ОБРАЗ")), 3)
         self.put(2, half - 2, "──→", 1)
-        self.put(2, half + 2, "КУДА · " + ("ОБРАЗ" if reading else "ДИСК"), 3)
+        self.put(2, half + 2, tr("КУДА · ") + (tr("ОБРАЗ") if reading else tr("ДИСК")), 3)
         row = 4 + max(len(left), len(right))
         index = 0
         for group, y, x in ((left, 3, 1), (right, 3, half + 2), (controls, row + 4, 1)):
@@ -230,9 +231,9 @@ class Terminal:
         if w.privileged_client.state == "failed" and not w._using_linux_source():
             status = w.privilege_status.text()
         self.put(height - 4, 1, w.validation_notice.text() or status, 4 if w.validation_notice.text() else 0)
-        self.put(height - 3, 1, f"{w.progress.value()}%   Esc: остановить" if busy else
-                 f"[F9] {w.start_button.text()}    [F6] Запросить права", 3 if reading else 2)
-        self.put(height - 1, 1, "Tab / ↑↓: поле   Enter: изменить   F4: журнал   F10: выход", 1)
+        self.put(height - 3, 1, tr("{0}%   Esc: остановить", w.progress.value()) if busy else
+                 tr("[F9] {0}    [F6] Запросить права", w.start_button.text()), 3 if reading else 2)
+        self.put(height - 1, 1, tr("Tab / ↑↓: поле   Enter: изменить   F4: журнал   F10: выход"), 1)
         return items[self.focus]
 
     def loop(self, w):
@@ -252,7 +253,7 @@ class Terminal:
                 if w.close():
                     return 0
             elif key == curses.KEY_F4:
-                self.notice("Журнал", w.log.toPlainText() or "Нет сообщений")
+                self.notice(tr("Журнал"), w.log.toPlainText() or tr("Нет сообщений"))
             elif item is None:
                 continue
             elif key in (curses.KEY_F2, curses.KEY_F3):
@@ -262,7 +263,7 @@ class Terminal:
                 w.start_privileged_service()
             elif key == curses.KEY_F9:
                 if not w._using_linux_source() and not w.privileged_client.ready:
-                    self.notice("Доступ к дискам", "Запроси права через F6 и подтверди запрос Polkit.")
+                    self.notice(tr("Доступ к дискам"), tr("Запроси права через F6 и подтверди запрос Polkit."))
                 else:
                     w.start_operation()
             elif key in ("\t", curses.KEY_DOWN, curses.KEY_UP, curses.KEY_BTAB):
@@ -301,9 +302,8 @@ def run():
 
             def _confirm_host_key(self, error):
                 return terminal.notice(
-                    "Новый SSH-ключ хоста",
-                    f"{error.host} · {error.key_type}\n{error.fingerprint}\n"
-                    "Сверь отпечаток с сервером. Добавить ключ в ~/.ssh/known_hosts?",
+                    tr("Новый SSH-ключ хоста"),
+                    tr("{0} · {1}\n{2}\nСверь отпечаток с сервером. Добавить ключ в ~/.ssh/known_hosts?", error.host, error.key_type, error.fingerprint),
                     confirm=True,
                 )
 

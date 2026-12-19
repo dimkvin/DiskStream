@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .i18n import tr
+
 
 class DiskStreamError(RuntimeError):
     pass
@@ -75,7 +77,7 @@ class Disk:
     def describe(self) -> str:
         model = f" · {self.model}" if self.model else ""
         identity = f" · S/N {self.serial}" if self.serial else (f" · WWN {self.wwn}" if self.wwn else "")
-        kind = " · loop-тест" if self.device_type == "loop" else ""
+        kind = tr(" · loop-тест") if self.device_type == "loop" else ""
         return f"{self.path} · {format_bytes(self.size_bytes)}{model}{identity}{kind}"
 
 
@@ -173,10 +175,10 @@ def require_commands(*commands: str) -> None:
     if missing:
         if os.name == "nt" and "dd" in missing:
             raise DiskStreamError(
-                "Не найден совместимый DD для Windows. Проверь установку DiskStream "
-                "или выбери папку с RawWrite DD и XZ в настройках."
+                tr("Не найден совместимый DD для Windows. Проверь установку DiskStream "
+                "или выбери папку с RawWrite DD и XZ в настройках.")
             )
-        raise DiskStreamError("Не найдены системные утилиты: " + ", ".join(missing))
+        raise DiskStreamError(tr("Не найдены системные утилиты: ") + ", ".join(missing))
 
 
 def _which(command: str) -> str | None:
@@ -270,7 +272,7 @@ def enumerate_disks(*, include_loop: bool = False) -> list[Disk]:
         if attempt.returncode == 0:
             break
     if proc is None or proc.returncode != 0:
-        raise DiskStreamError((proc.stderr.strip() if proc else "") or "Не удалось получить список дисков (lsblk).")
+        raise DiskStreamError((proc.stderr.strip() if proc else "") or tr("Не удалось получить список дисков (lsblk)."))
     return parse_linux_disks(
         proc.stdout, include_loop=include_loop,
         active_swaps=_active_swap_paths(), swap_backing=_active_swap_backing(),
@@ -284,9 +286,9 @@ def parse_linux_disks(
     try:
         tree = json.loads(payload)["blockdevices"]
         if not isinstance(tree, list):
-            raise TypeError("blockdevices должен быть списком")
+            raise TypeError(tr("blockdevices должен быть списком"))
     except (json.JSONDecodeError, KeyError, TypeError) as exc:
-        raise DiskStreamError(f"Некорректный ответ lsblk: {exc}") from exc
+        raise DiskStreamError(tr("Некорректный ответ lsblk: {0}", exc)) from exc
 
     result: list[Disk] = []
     allowed_types = {"disk", "loop"} if include_loop else {"disk"}
@@ -359,22 +361,22 @@ def parse_linux_disks(
 
 def verify_device_identity(selected: Disk, current: Disk) -> None:
     if selected.path != current.path:
-        raise DiskStreamError("Выбранное устройство больше не соответствует текущему списку дисков.")
+        raise DiskStreamError(tr("Выбранное устройство больше не соответствует текущему списку дисков."))
     if selected.major_minor and current.major_minor and selected.major_minor != current.major_minor:
         raise DiskStreamError(
-            f"Устройство {selected.path} было переподключено (изменился major:minor). Обнови список дисков."
+            tr("Устройство {0} было переподключено (изменился major:minor). Обнови список дисков.", selected.path)
         )
     if selected.serial and current.serial and selected.serial != current.serial:
         raise DiskStreamError(
-            f"Серийный номер {selected.path} изменился после выбора. Операция остановлена."
+            tr("Серийный номер {0} изменился после выбора. Операция остановлена.", selected.path)
         )
     if selected.wwn and current.wwn and selected.wwn != current.wwn:
         raise DiskStreamError(
-            f"WWN устройства {selected.path} изменился после выбора. Операция остановлена."
+            tr("WWN устройства {0} изменился после выбора. Операция остановлена.", selected.path)
         )
     if selected.size_bytes != current.size_bytes or selected.logical_sector_size != current.logical_sector_size:
         raise DiskStreamError(
-            f"Геометрия {selected.path} изменилась после сканирования. Обнови список дисков."
+            tr("Геометрия {0} изменилась после сканирования. Обнови список дисков.", selected.path)
         )
 
 
@@ -389,11 +391,11 @@ def _read_block_device_geometry(path: str) -> tuple[int, int]:
             None,
         )
         if current is None:
-            raise DiskStreamError(f"Физический диск {path} больше не обнаружен.")
+            raise DiskStreamError(tr("Физический диск {0} больше не обнаружен.", path))
         return current.size_bytes, current.logical_sector_size
 
     if not sys.platform.startswith("linux"):
-        raise DiskStreamError("Повторная проверка геометрии поддерживается только в Linux и Windows.")
+        raise DiskStreamError(tr("Повторная проверка геометрии поддерживается только в Linux и Windows."))
 
     import fcntl
 
@@ -404,7 +406,7 @@ def _read_block_device_geometry(path: str) -> tuple[int, int]:
     try:
         fd = os.open(path, flags)
     except OSError as exc:
-        raise DiskStreamError(f"Не удалось открыть устройство {path} для проверки: {exc}") from exc
+        raise DiskStreamError(tr("Не удалось открыть устройство {0} для проверки: {1}", path, exc)) from exc
 
     try:
         size_buffer = bytearray(8)
@@ -412,14 +414,14 @@ def _read_block_device_geometry(path: str) -> tuple[int, int]:
         fcntl.ioctl(fd, blkgetsize64, size_buffer, True)
         fcntl.ioctl(fd, blksszget, sector_buffer, True)
     except OSError as exc:
-        raise DiskStreamError(f"Не удалось прочитать геометрию устройства {path}: {exc}") from exc
+        raise DiskStreamError(tr("Не удалось прочитать геометрию устройства {0}: {1}", path, exc)) from exc
     finally:
         os.close(fd)
 
     actual_size = int.from_bytes(size_buffer, byteorder=sys.byteorder, signed=False)
     actual_sector = int.from_bytes(sector_buffer, byteorder=sys.byteorder, signed=False)
     if actual_size <= 0 or actual_sector <= 0:
-        raise DiskStreamError(f"Устройство {path} вернуло некорректную геометрию.")
+        raise DiskStreamError(tr("Устройство {0} вернуло некорректную геометрию.", path))
     return actual_size, actual_sector
 
 
@@ -428,9 +430,7 @@ def validate_disk_snapshot(disk: Disk) -> None:
     actual_size, actual_sector = _read_block_device_geometry(disk.path)
     if actual_size != disk.size_bytes or actual_sector != disk.logical_sector_size:
         raise DiskStreamError(
-            f"Геометрия {disk.path} изменилась после сканирования. Обнови список дисков.\n"
-            f"Было: {format_bytes(disk.size_bytes)}, сектор {disk.logical_sector_size} B.\n"
-            f"Сейчас: {format_bytes(actual_size)}, сектор {actual_sector} B."
+            tr("Геометрия {0} изменилась после сканирования. Обнови список дисков.\nБыло: {1}, сектор {2} B.\nСейчас: {3}, сектор {4} B.", disk.path, format_bytes(disk.size_bytes), disk.logical_sector_size, format_bytes(actual_size), actual_sector)
         )
 
 
@@ -493,7 +493,7 @@ def xz_uncompressed_size(path: str, *, xz_command: str | None = None) -> int:
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0,
     )
     if proc.returncode != 0:
-        raise DiskStreamError(proc.stderr.strip() or "Не удалось прочитать заголовок XZ-образа.")
+        raise DiskStreamError(proc.stderr.strip() or tr("Не удалось прочитать заголовок XZ-образа."))
     for line in proc.stdout.splitlines():
         fields = line.split("\t")
         if fields and fields[0] == "file" and len(fields) >= 5:
@@ -504,17 +504,17 @@ def xz_uncompressed_size(path: str, *, xz_command: str | None = None) -> int:
             if size > 0:
                 return size
     raise DiskStreamError(
-        "XZ не сообщил размер распакованного образа. Возможно, файл повреждён "
-        "или использован неподдерживаемый формат."
+        tr("XZ не сообщил размер распакованного образа. Возможно, файл повреждён "
+        "или использован неподдерживаемый формат.")
     )
 
 
 def validate_filename(name: str) -> str:
     name = name.strip()
     if not name:
-        raise DiskStreamError("Укажи имя файла образа.")
+        raise DiskStreamError(tr("Укажи имя файла образа."))
     if name in {".", ".."} or "/" in name or "\\" in name or any(ord(ch) < 32 for ch in name):
-        raise DiskStreamError("Имя образа должно быть именем файла, без пути.")
+        raise DiskStreamError(tr("Имя образа должно быть именем файла, без пути."))
     if not name.endswith(".img.xz"):
         name += ".img.xz"
     return name
@@ -524,9 +524,9 @@ def ssh_target(host: str, user: str) -> str:
     host = host.strip()
     user = user.strip()
     if not host:
-        raise DiskStreamError("Не указан SSH-хост.")
+        raise DiskStreamError(tr("Не указан SSH-хост."))
     if host.startswith("-") or any(c.isspace() for c in host) or any(c.isspace() for c in user):
-        raise DiskStreamError("Некорректное имя SSH-хоста или пользователя.")
+        raise DiskStreamError(tr("Некорректное имя SSH-хоста или пользователя."))
     if user:
         return f"{user}@{host}"
     return host
@@ -535,7 +535,7 @@ def ssh_target(host: str, user: str) -> str:
 def remote_shell_path(path: str) -> str:
     path = path.strip()
     if not path or "\x00" in path:
-        raise DiskStreamError("Не указан корректный путь на SSH-сервере.")
+        raise DiskStreamError(tr("Не указан корректный путь на SSH-сервере."))
     # Quote safely but preserve expansion of the current remote user's ~/ prefix.
     if path == "~":
         return '"$HOME"'
@@ -548,18 +548,18 @@ def parse_lba(text: str, field_name: str) -> int:
     try:
         value = int(text.strip(), 10)
     except (ValueError, AttributeError) as exc:
-        raise DiskStreamError(f"Поле «{field_name}» должно содержать целое число LBA.") from exc
+        raise DiskStreamError(tr("Поле «{0}» должно содержать целое число LBA.", field_name)) from exc
     if value < 0:
-        raise DiskStreamError(f"Поле «{field_name}» не может быть отрицательным.")
+        raise DiskStreamError(tr("Поле «{0}» не может быть отрицательным.", field_name))
     return value
 
 
 def validate_range(start_lba: int, end_lba_inclusive: int, disk: Disk) -> tuple[int, int]:
     if start_lba < 0 or end_lba_inclusive < start_lba:
-        raise DiskStreamError("Некорректный диапазон LBA: конец должен быть не меньше начала.")
+        raise DiskStreamError(tr("Некорректный диапазон LBA: конец должен быть не меньше начала."))
     if end_lba_inclusive >= disk.sectors:
         raise DiskStreamError(
-            f"Конечный LBA выходит за пределы диска. Последний сектор: {disk.sectors - 1}."
+            tr("Конечный LBA выходит за пределы диска. Последний сектор: {0}.", disk.sectors - 1)
         )
     return start_lba, end_lba_inclusive - start_lba + 1
 
@@ -567,8 +567,8 @@ def validate_range(start_lba: int, end_lba_inclusive: int, disk: Disk) -> tuple[
 def windows_write_target_block_reason(disk: Disk) -> str | None:
     """Return a safety reason when a Windows disk must not be overwritten."""
     if disk.is_boot or disk.is_system:
-        role = "загрузочным" if disk.is_boot else "системным"
-        return f"Запись на {role} диск Windows запрещена. Выбери отдельный целевой накопитель."
+        role = tr("загрузочным") if disk.is_boot else tr("системным")
+        return tr("Запись на {0} диск Windows запрещена. Выбери отдельный целевой накопитель.", role)
 
     bus_type = disk.transport.strip().casefold()
     dynamic_partition_types = {
@@ -584,17 +584,17 @@ def windows_write_target_block_reason(disk: Disk) -> str | None:
     )
     if bus_type in {"spaces", "storage spaces"} or is_dynamic_partition:
         return (
-            "Запись на динамические диски LDM и виртуальные диски Storage Spaces пока не поддерживается. "
-            "Они могут использовать экстенты на нескольких физических накопителях; выбери обычный Basic-диск."
+            tr("Запись на динамические диски LDM и виртуальные диски Storage Spaces пока не поддерживается. "
+            "Они могут использовать экстенты на нескольких физических накопителях; выбери обычный Basic-диск.")
         )
     return None
 
 
 def check_write_target(disk: Disk, start_lba: int, image_bytes: int) -> None:
     if start_lba < 0:
-        raise DiskStreamError("Начальный LBA не может быть отрицательным.")
+        raise DiskStreamError(tr("Начальный LBA не может быть отрицательным."))
     if disk.read_only:
-        raise DiskStreamError(f"Диск {disk.path} помечен системой как read-only.")
+        raise DiskStreamError(tr("Диск {0} помечен системой как read-only.", disk.path))
     if os.name == "nt":
         block_reason = windows_write_target_block_reason(disk)
         if block_reason:
@@ -602,27 +602,23 @@ def check_write_target(disk: Disk, start_lba: int, image_bytes: int) -> None:
     elif disk.has_mounted_partitions:
         mounts = ", ".join(disk.mounted_points)
         raise DiskStreamError(
-            f"На целевом диске есть смонтированные файловые системы: {mounts}.\n"
-            "Размонтируй их перед записью."
+            tr("На целевом диске есть смонтированные файловые системы: {0}.\nРазмонтируй их перед записью.", mounts)
         )
     if disk.active_swaps:
         raise DiskStreamError(
-            "Разделы целевого диска используются как swap: " + ", ".join(disk.active_swaps)
-            + ". Отключи swap перед записью."
+            tr("Разделы целевого диска используются как swap: ") + ", ".join(disk.active_swaps)
+            + tr(". Отключи swap перед записью.")
         )
     if image_bytes <= 0:
-        raise DiskStreamError("Размер образа равен нулю.")
+        raise DiskStreamError(tr("Размер образа равен нулю."))
     offset = start_lba * disk.logical_sector_size
     if offset + image_bytes > disk.size_bytes:
         raise DiskStreamError(
-            "Образ не помещается на целевой диск.\n"
-            f"Требуется: {format_bytes(offset + image_bytes)}, "
-            f"доступно: {format_bytes(disk.size_bytes)}."
+            tr("Образ не помещается на целевой диск.\nТребуется: {0}, доступно: {1}.", format_bytes(offset + image_bytes), format_bytes(disk.size_bytes))
         )
     if image_bytes % disk.logical_sector_size:
         raise DiskStreamError(
-            "Размер распакованного образа не кратен логическому размеру сектора "
-            f"({disk.logical_sector_size} байт)."
+            tr("Размер распакованного образа не кратен логическому размеру сектора ({0} байт).", disk.logical_sector_size)
         )
 
 
@@ -635,13 +631,13 @@ def shell_command_for_remote_temp(remote_temp: str) -> str:
 def friendly_device_label(disk: Disk) -> str:
     flags = []
     if disk.removable:
-        flags.append("съёмный")
+        flags.append(tr("съёмный"))
     if disk.has_mounted_partitions:
-        flags.append("есть смонтированные разделы")
+        flags.append(tr("есть смонтированные разделы"))
     if disk.read_only:
-        flags.append("только чтение")
+        flags.append(tr("только чтение"))
     if disk.active_swaps:
-        flags.append("используется как swap")
+        flags.append(tr("используется как swap"))
     suffix = f" [{', '.join(flags)}]" if flags else ""
     return disk.describe() + suffix
 

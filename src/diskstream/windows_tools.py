@@ -6,6 +6,7 @@ import re
 import subprocess
 from pathlib import Path
 
+from .i18n import tr
 from .core import DiskStreamError
 
 
@@ -15,7 +16,7 @@ def _dd_version(binary: mmap.mmap, path: Path) -> str:
     version = re.search(rb"rawwrite dd for windows version [0-9][a-z0-9. ]*", binary, re.IGNORECASE)
     options = (b"[if=", b"[of=", b"[bs=", b"[count=", b"[skip=", b"[seek=")
     if binary[:2] != b"MZ" or not version or not all(binary.find(option) >= 0 for option in options):
-        raise DiskStreamError(f"Нужен совместимый RawWrite dd для Windows (Chrysocome/RebootTools):\n{path}")
+        raise DiskStreamError(tr("Нужен совместимый RawWrite dd для Windows (Chrysocome/RebootTools):\n{0}", path))
     return version.group().decode("ascii").strip()
 
 
@@ -32,18 +33,18 @@ def xz_version(path: Path) -> str:
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
-        raise DiskStreamError(f"Не удалось проверить {path}: {exc}") from exc
+        raise DiskStreamError(tr("Не удалось проверить {0}: {1}", path, exc)) from exc
     output = result.stdout.decode("utf-8", errors="replace")
     version = re.search(r"(?im)^xz \(xz utils\)[^\r\n]+", output)
     if result.returncode or not version:
-        raise DiskStreamError(f"Не удалось определить версию XZ Utils:\n{path}")
+        raise DiskStreamError(tr("Не удалось определить версию XZ Utils:\n{0}", path))
     return version.group().strip()
 
 
 def external_dd(folder: str) -> tuple[Path, str, str]:
     path = (Path(folder) / "dd.exe").resolve(strict=True)
     if path.name.lower() != "dd.exe" or not path.is_file():
-        raise DiskStreamError(f"В выбранной папке нужен файл dd.exe:\n{path}")
+        raise DiskStreamError(tr("В выбранной папке нужен файл dd.exe:\n{0}", path))
     with path.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as binary:
         version = _dd_version(binary, path)
         digest = hashlib.sha256(binary).hexdigest()

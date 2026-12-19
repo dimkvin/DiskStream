@@ -118,13 +118,13 @@ def test_privilege_state_and_retry_action_share_the_header():
 
 
 def test_program_log_is_hidden_until_the_disclosure_button_is_toggled():
-    assert 'self.log_toggle_button.setText("Показать журнал")' in SOURCE
+    assert 'self.log_toggle_button.setText(tr("Показать журнал"))' in SOURCE
     assert "self.log_toggle_button.toggled.connect(self._toggle_log)" in SOURCE
     assert "self.log.setVisible(False)" in SOURCE
     toggle = METHODS["_toggle_log"]
     toggle_source = ast.get_source_segment(SOURCE, toggle) or ""
     assert "self.log.setVisible(visible)" in toggle_source
-    assert '"Скрыть журнал" if visible else "Показать журнал"' in toggle_source
+    assert 'tr("Скрыть журнал") if visible else tr("Показать журнал")' in toggle_source
 
 
 def test_frameless_header_keeps_the_window_draggable_and_closable():
@@ -191,7 +191,7 @@ def test_gui_preflight_does_not_require_blockdev_executable():
 
 def test_gpt_checkbox_describes_automatic_range_extension_and_backup_relocation():
     assert 'self.clone_gpt_checkbox.setChecked(True)' in SOURCE
-    assert 'FormCheckBox("Резервная GPT в конце образа / диска")' in SOURCE
+    assert 'FormCheckBox(tr("Резервная GPT в конце образа / диска"))' in SOURCE
     assert "DiskStream автоматически увеличит конец диапазона на нужное число секторов" in SOURCE
     assert "размер образа соответственно увеличится" in SOURCE
     assert "setWhatsThis(" in SOURCE

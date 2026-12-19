@@ -11,6 +11,7 @@ from PySide6.QtGui import (
     QBrush, QColor, QFont, QFontDatabase, QFontMetrics, QIcon, QIntValidator, QLinearGradient,
     QPainter, QPen, QPixmap, QPolygon, QShortcut,
 )
+from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QApplication,
     QBoxLayout,
@@ -43,6 +44,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .i18n import LANGUAGES, set_language, tr
+from .logo import SVG
 from .core import (
     Disk,
     DiskStreamError,
@@ -237,6 +240,15 @@ class FramelessTitleBar(QWidget):
         layout.setContentsMargins(2, 0, 0, 0)
         layout.setSpacing(12)
 
+        mark = QLabel()
+        pixmap = QPixmap(128, 128)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        with QPainter(pixmap) as painter:
+            QSvgRenderer(SVG).render(painter)
+        window.setWindowIcon(QIcon(pixmap))
+        mark.setPixmap(pixmap.scaledToWidth(40, Qt.TransformationMode.SmoothTransformation))
+        mark.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        layout.addWidget(mark)
         title = QLabel(WINDOW_TITLE)
         title.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         title.setMinimumWidth(150)
@@ -257,13 +269,13 @@ class FramelessTitleBar(QWidget):
         privilege_row = QHBoxLayout()
         privilege_row.setContentsMargins(0, 0, 0, 0)
         privilege_row.setSpacing(8)
-        self.privilege_status = QLabel("Ожидание графического запроса Polkit…")
+        self.privilege_status = QLabel(tr("Ожидание графического запроса Polkit…"))
         self.privilege_status.setWordWrap(True)
         self.privilege_status.setMinimumHeight(22)
         self.privilege_status.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.set_privilege_color("#e0b35c")
         privilege_row.addWidget(self.privilege_status, 1)
-        self.privilege_retry_button = QPushButton("Повторить запрос прав")
+        self.privilege_retry_button = QPushButton(tr("Повторить запрос прав"))
         self.privilege_retry_button.setVisible(False)
         self.privilege_retry_button.setStyleSheet("font-size: 13px; padding: 4px 8px;")
         privilege_row.addWidget(self.privilege_retry_button)
@@ -279,8 +291,8 @@ class FramelessTitleBar(QWidget):
         self.settings_button = QToolButton()
         self.settings_button.setIcon(centered_glyph_icon("⚙", 24, "#cbd5df", "#ffffff"))
         self.settings_button.setIconSize(QSize(24, 24))
-        self.settings_button.setToolTip("Настройки")
-        self.settings_button.setAccessibleName("Настройки DiskStream")
+        self.settings_button.setToolTip(tr("Настройки"))
+        self.settings_button.setAccessibleName(tr("Настройки DiskStream"))
         self.settings_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.settings_button.setFixedSize(44, 44)
         self.settings_button.setStyleSheet(
@@ -291,8 +303,8 @@ class FramelessTitleBar(QWidget):
 
         self.close_button = QToolButton()
         self.close_button.setText("×")
-        self.close_button.setToolTip("Закрыть DiskStream")
-        self.close_button.setAccessibleName("Закрыть DiskStream")
+        self.close_button.setToolTip(tr("Закрыть DiskStream"))
+        self.close_button.setAccessibleName(tr("Закрыть DiskStream"))
         self.close_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.close_button.setFixedSize(44, 44)
         self.close_button.setStyleSheet(
@@ -379,7 +391,7 @@ class DiskMapWidget(QWidget):
         self.setMaximumHeight(292)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setMouseTracking(True)
-        self.setToolTip("Карта разделов — визуальная подсказка. Данные читаются и записываются только по выбранному диапазону LBA.")
+        self.setToolTip(tr("Карта разделов — визуальная подсказка. Данные читаются и записываются только по выбранному диапазону LBA."))
 
     def set_disk(self, disk: Disk | None) -> None:
         self.disk = disk
@@ -615,7 +627,7 @@ class DiskMapWidget(QWidget):
         metrics = QFontMetrics(font)
 
         for index, part in enumerate(partitions):
-            fs = part.filesystem or "без ФС"
+            fs = part.filesystem or tr("без ФС")
             detail = f"{part.name} · {fs} · {format_bytes(part.size_bytes)}"
             width_hint = min(bar.width(), 360, max(118, metrics.horizontalAdvance(detail) + 50))
             if row == 0 and x > left and x + width_hint > right:
@@ -623,7 +635,7 @@ class DiskMapWidget(QWidget):
                 x = left
                 y += row_height
             remaining = len(partitions) - index
-            overflow = f"ещё {remaining}…"
+            overflow = tr("ещё {0}…", remaining)
             overflow_width = max(64, metrics.horizontalAdvance(overflow) + 22)
             reserve = gap + overflow_width if remaining > 1 else 0
             if row == 1 and x + width_hint + reserve > right:
@@ -648,14 +660,14 @@ class DiskMapWidget(QWidget):
         table = self.disk.partition_table.lower()
         if table == "gpt":
             metadata = [
-                ("Защитный MBR · LBA 0", "#d28b36", 0),
-                ("Основная GPT · LBA 1", "#e0a13c", 1),
-                ("Резервная GPT · конец диска", "#e0a13c", max(0, self.disk.sectors - 1)),
+                (tr("Защитный MBR · LBA 0"), "#d28b36", 0),
+                (tr("Основная GPT · LBA 1"), "#e0a13c", 1),
+                (tr("Резервная GPT · конец диска"), "#e0a13c", max(0, self.disk.sectors - 1)),
             ]
         elif table in {"dos", "msdos", "mbr"}:
-            metadata = [("MBR · таблица разделов", "#d28b36", 0)]
+            metadata = [(tr("MBR · таблица разделов"), "#d28b36", 0)]
         else:
-            metadata = [(f"Таблица: {self.disk.partition_table or 'не определена'}", "#778391", None)]
+            metadata = [(tr("Таблица: {0}", self.disk.partition_table or tr("не определена")), "#778391", None)]
 
         if partitions:
             y += row_height + 5
@@ -706,33 +718,33 @@ class DiskMapWidget(QWidget):
         if not self.disk:
             painter.setPen(muted)
             painter.setFont(QFont("Sans Serif", 10, QFont.Weight.DemiBold))
-            painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "Выберите физический диск")
+            painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, tr("Выберите физический диск"))
             painter.end()
             return
 
-        name = self.disk.model or self.disk.name or "Физический диск"
-        header_text = f"Устройство: {name} · {format_bytes(self.disk.size_bytes)}"
+        name = self.disk.model or self.disk.name or tr("Физический диск")
+        header_text = tr("Устройство: {0} · {1}", name, format_bytes(self.disk.size_bytes))
         available = self.width() - 32
         range_width = int(available * 0.55)
         self._draw_chip(
             painter, 16, 10, header_text, foreground="#edf3f8",
             background="#2b3948", max_width=max(1, available - range_width - 12), font_size=12, height=32,
         )
-        operation = "чтения" if self.mode == "read" else "записи"
+        operation = tr("чтения") if self.mode == "read" else tr("записи")
         has_range = self.end_lba_exclusive > self.start_lba
         overlaps = self._write_overlaps()
         end_lba = max(self.start_lba, self.end_lba_exclusive - 1)
         range_text = (
             f"LBA {self.start_lba:,} – {end_lba:,}".replace(",", " ")
-            if has_range else "выберите образ"
+            if has_range else tr("выберите образ")
         )
         fixed_font = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont).family()
         self._draw_chip(
             painter, self.width() - range_width - 16, 10,
-            f"Диапазон {operation}: {range_text}", foreground="#c6d9e8", background="#263341",
+            tr("Диапазон {0}: {1}", operation, range_text), foreground="#c6d9e8", background="#263341",
             max_width=max(1, range_width), font_size=11, height=32, font_family=fixed_font,
         )
-        details = f"{self.disk.path} · {self.disk.logical_sector_size} Б/сектор"
+        details = tr("{0} · {1} Б/сектор", self.disk.path, self.disk.logical_sector_size)
         if self.disk.serial:
             details += f" · {self.disk.serial}"
         self._draw_chip(
@@ -742,7 +754,7 @@ class DiskMapWidget(QWidget):
         )
         if overlaps:
             self._draw_chip(
-                painter, self.width() - range_width - 16, 45, f"Перезапись разделов: {len(overlaps)}",
+                painter, self.width() - range_width - 16, 45, tr("Перезапись разделов: {0}", len(overlaps)),
                 foreground="#ffd7de", background="#402631", marker_color="#ee8296",
                 max_width=max(1, range_width), font_size=11, height=29,
             )
@@ -857,7 +869,7 @@ class DiskMapWidget(QWidget):
             painter.drawText(
                 bar.adjusted(12, 0, -12, 0),
                 Qt.AlignmentFlag.AlignCenter,
-                "Разделов нет — показан диапазон LBA",
+                tr("Разделов нет — показан диапазон LBA"),
             )
         painter.end()
 
@@ -996,9 +1008,9 @@ class SshTestWorker(QThread):
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             if proc.returncode == 0:
-                self.result.emit(True, "SSH подключение работает; каталог доступен для записи.")
+                self.result.emit(True, tr("SSH подключение работает; каталог доступен для записи."))
             else:
-                self.result.emit(False, proc.stderr.strip() or "SSH-проверка не пройдена. Проверь ключи, хост и каталог.")
+                self.result.emit(False, proc.stderr.strip() or tr("SSH-проверка не пройдена. Проверь ключи, хост и каталог."))
         except Exception as exc:
             self.result.emit(False, str(exc))
 
@@ -1019,10 +1031,10 @@ class SmbWorker(QThread):
         try:
             if self.action == "mount":
                 mountpoint = self.client.mount_smb(self.share, self.username, self.password, self.domain)
-                self.result.emit(True, mountpoint, "SMB-ресурс подключён.")
+                self.result.emit(True, mountpoint, tr("SMB-ресурс подключён."))
             else:
                 self.client.unmount_smb()
-                self.result.emit(True, "", "SMB-ресурс отключён.")
+                self.result.emit(True, "", tr("SMB-ресурс отключён."))
         except Exception as exc:
             self.result.emit(False, "", str(exc))
         finally:
@@ -1115,15 +1127,15 @@ class MainWindow(QMainWindow):
         self.privilege_timer.setInterval(250)
         self.privilege_timer.timeout.connect(self._update_privilege_status)
         if os.name == "nt":
-            self.privilege_status.setText("UAC: подготовка доступа к физическим дискам…")
+            self.privilege_status.setText(tr("UAC: подготовка доступа к физическим дискам…"))
             self.privilege_retry_button.setVisible(False)
         self.privilege_timer.start()
 
         self.mode_switch = QWidget()
         mode_row = QHBoxLayout(self.mode_switch)
         mode_row.setContentsMargins(0, 0, 0, 0)
-        self.read_button = QPushButton("[F2]  Чтение")
-        self.write_button = QPushButton("[F3]  Запись")
+        self.read_button = QPushButton(tr("[F2]  Чтение"))
+        self.write_button = QPushButton(tr("[F3]  Запись"))
         self.write_button.setObjectName("writeMode")
         for button in (self.read_button, self.write_button):
             button.setCheckable(True)
@@ -1166,16 +1178,16 @@ class MainWindow(QMainWindow):
         top_storage = QHBoxLayout()
         top_storage.setContentsMargins(0, 0, 0, 0)
         top_storage.setSpacing(8)
-        storage_type_label = QLabel("Хранилище:")
+        storage_type_label = QLabel(tr("Хранилище:"))
         storage_type_label.setFixedWidth(124)
         top_storage.addWidget(storage_type_label)
         self.storage_kind = FormComboBox()
-        self.storage_kind.addItem("Локальная папка", "local")
-        self.storage_kind.addItem("SSH-сервер", "ssh")
-        self.storage_kind.addItem("SMB-сервер", "smb")
-        self.storage_kind.setItemData(0, "Уже доступная папка в файловой системе, включая внешние и заранее смонтированные ресурсы.", Qt.ItemDataRole.ToolTipRole)
-        self.storage_kind.setItemData(1, "Удалённый каталог по SSH. Используется системный SSH-клиент и настройки текущего пользователя.", Qt.ItemDataRole.ToolTipRole)
-        self.storage_kind.setItemData(2, "Подключить //сервер/ресурс прямо здесь; потребуются логин, пароль и при необходимости домен.", Qt.ItemDataRole.ToolTipRole)
+        self.storage_kind.addItem(tr("Локальная папка"), "local")
+        self.storage_kind.addItem(tr("SSH-сервер"), "ssh")
+        self.storage_kind.addItem(tr("SMB-сервер"), "smb")
+        self.storage_kind.setItemData(0, tr("Уже доступная папка в файловой системе, включая внешние и заранее смонтированные ресурсы."), Qt.ItemDataRole.ToolTipRole)
+        self.storage_kind.setItemData(1, tr("Удалённый каталог по SSH. Используется системный SSH-клиент и настройки текущего пользователя."), Qt.ItemDataRole.ToolTipRole)
+        self.storage_kind.setItemData(2, tr("Подключить //сервер/ресурс прямо здесь; потребуются логин, пароль и при необходимости домен."), Qt.ItemDataRole.ToolTipRole)
         self.storage_kind.currentIndexChanged.connect(self._storage_changed)
         self.storage_kind.setMinimumWidth(230)
         top_storage.addWidget(self.storage_kind, 1)
@@ -1185,7 +1197,7 @@ class MainWindow(QMainWindow):
         self.storage_stack.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
         )
-        self.local_page = self._make_directory_page("Каталог:")
+        self.local_page = self._make_directory_page(tr("Каталог:"))
         self.smb_page = self._make_smb_page()
         self.ssh_page = self._make_ssh_page()
         for page in (self.local_page[0], self.ssh_page, self.smb_page):
@@ -1196,7 +1208,7 @@ class MainWindow(QMainWindow):
         image_row = QHBoxLayout()
         image_row.setContentsMargins(0, 0, 0, 0)
         image_row.setSpacing(8)
-        self.image_label = QLabel("Новый образ:")
+        self.image_label = QLabel(tr("Новый образ:"))
         self.image_label.setFixedWidth(124)
         image_row.addWidget(self.image_label)
         self.image_selection_stack = QStackedWidget()
@@ -1207,9 +1219,9 @@ class MainWindow(QMainWindow):
         read_image_row = QHBoxLayout(read_image_page)
         read_image_row.setContentsMargins(0, 0, 0, 0)
         self.output_name = QLineEdit("disk-image.img.xz")
-        self.output_name.setPlaceholderText("Имя нового образа .img.xz")
+        self.output_name.setPlaceholderText(tr("Имя нового образа .img.xz"))
         read_image_row.addWidget(self.output_name, 1)
-        self.choose_read_image_btn = QPushButton("Выбрать…")
+        self.choose_read_image_btn = QPushButton(tr("Выбрать…"))
         self.choose_read_image_btn.clicked.connect(self._choose_image_for_read)
         read_image_row.addWidget(self.choose_read_image_btn)
         self.image_selection_stack.addWidget(read_image_page)
@@ -1222,10 +1234,10 @@ class MainWindow(QMainWindow):
         self.image_combo.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.image_combo.currentIndexChanged.connect(self._image_selected)
         write_image_row.addWidget(self.image_combo, 1)
-        self.choose_write_image_btn = QPushButton("Выбрать…")
+        self.choose_write_image_btn = QPushButton(tr("Выбрать…"))
         self.choose_write_image_btn.clicked.connect(self._choose_image_for_write)
         write_image_row.addWidget(self.choose_write_image_btn)
-        self.refresh_images_btn = QPushButton("Обновить")
+        self.refresh_images_btn = QPushButton(tr("Обновить"))
         self.refresh_images_btn.clicked.connect(self.refresh_images)
         write_image_row.addWidget(self.refresh_images_btn)
         self.image_selection_stack.addWidget(write_image_page)
@@ -1236,15 +1248,15 @@ class MainWindow(QMainWindow):
         self.source_row = QWidget()
         source_row = QHBoxLayout(self.source_row)
         source_row.setContentsMargins(0, 0, 0, 0)
-        source_label = QLabel("Источник:")
+        source_label = QLabel(tr("Источник:"))
         source_label.setFixedWidth(100)
         source_row.addWidget(source_label)
         self.read_source = FormComboBox()
-        self.read_source.addItem("Локальный диск", "local")
-        self.read_source.addItem("Linux по SSH", "linux-ssh")
+        self.read_source.addItem(tr("Локальный диск"), "local")
+        self.read_source.addItem(tr("Linux по SSH"), "linux-ssh")
         source_row.addWidget(self.read_source, 1)
         operation_layout.addWidget(self.source_row)
-        self.write_target = QLabel("Локальный диск · данные в диапазоне будут заменены")
+        self.write_target = QLabel(tr("Локальный диск · данные в диапазоне будут заменены"))
         self.write_target.setWordWrap(True)
         self.write_target.setMinimumHeight(36)
         self.write_target.setStyleSheet("color: #ff9add;")
@@ -1254,32 +1266,32 @@ class MainWindow(QMainWindow):
         source_fields = QGridLayout(self.source_fields)
         source_fields.setContentsMargins(0, 0, 0, 0)
         self.source_host = QLineEdit()
-        self.source_host.setPlaceholderText("IP-адрес, имя хоста или SSH-псевдоним")
-        source_fields.addWidget(QLabel("Хост:"), 0, 0)
+        self.source_host.setPlaceholderText(tr("IP-адрес, имя хоста или SSH-псевдоним"))
+        source_fields.addWidget(QLabel(tr("Хост:")), 0, 0)
         source_fields.addWidget(self.source_host, 0, 1)
         self.source_user = QLineEdit()
-        self.source_user.setPlaceholderText("Пользователь (необязательно)")
-        source_fields.addWidget(QLabel("Логин:"), 1, 0)
+        self.source_user.setPlaceholderText(tr("Пользователь (необязательно)"))
+        source_fields.addWidget(QLabel(tr("Логин:")), 1, 0)
         source_fields.addWidget(self.source_user, 1, 1)
         self.source_port = QLineEdit("22")
         self.source_port.setValidator(QIntValidator(1, 65535, self))
         self.source_port.setFixedWidth(100)
         self.source_port.setPlaceholderText("22")
-        source_fields.addWidget(QLabel("SSH-порт:"), 0, 2)
+        source_fields.addWidget(QLabel(tr("SSH-порт:")), 0, 2)
         source_fields.addWidget(self.source_port, 0, 3)
         self.source_password = QLineEdit()
         self.source_password.setEchoMode(QLineEdit.EchoMode.Password)
-        self.source_password.setPlaceholderText("Пусто — вход по ключу")
+        self.source_password.setPlaceholderText(tr("Пусто — вход по ключу"))
         self.source_password.setToolTip(
-            "Пароль SSH не сохраняется. При первом подключении DiskStream покажет отпечаток ключа хоста "
-            "и после подтверждения добавит его в ~/.ssh/known_hosts."
+            tr("Пароль SSH не сохраняется. При первом подключении DiskStream покажет отпечаток ключа хоста "
+            "и после подтверждения добавит его в ~/.ssh/known_hosts.")
         )
-        source_fields.addWidget(QLabel("Пароль SSH:"), 1, 2)
+        source_fields.addWidget(QLabel(tr("Пароль SSH:")), 1, 2)
         source_fields.addWidget(self.source_password, 1, 3, 1, 2)
-        self.source_freeze = FormCheckBox("Заморозить ФС на время чтения (fsfreeze)")
+        self.source_freeze = FormCheckBox(tr("Заморозить ФС на время чтения (fsfreeze)"))
         self.source_freeze.setToolTip(
-            "Временно замораживает запись на смонтированные файловые системы источника на время чтения "
-            "и размораживает после. Нужен sudo (пароль SSH или sudo без пароля) и util-linux с fsfreeze."
+            tr("Временно замораживает запись на смонтированные файловые системы источника на время чтения "
+            "и размораживает после. Нужен sudo (пароль SSH или sudo без пароля) и util-linux с fsfreeze.")
         )
         source_fields.setColumnStretch(1, 2)
         source_fields.setColumnStretch(4, 1)
@@ -1302,7 +1314,7 @@ class MainWindow(QMainWindow):
         self.disk_map.rangeChanged.connect(self._map_range_changed)
 
         disk_row = QHBoxLayout()
-        disk_label = QLabel("Диск:")
+        disk_label = QLabel(tr("Диск:"))
         disk_label.setFixedWidth(100)
         disk_row.addWidget(disk_label)
         self.disk_combo = FormComboBox()
@@ -1310,7 +1322,7 @@ class MainWindow(QMainWindow):
         self.disk_combo.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.disk_combo.currentIndexChanged.connect(self._disk_changed)
         disk_row.addWidget(self.disk_combo, 1)
-        self.refresh_disks_btn = QPushButton("Обновить диски")
+        self.refresh_disks_btn = QPushButton(tr("Обновить диски"))
         self.refresh_disks_btn.clicked.connect(self.refresh_disks)
         disk_row.addWidget(self.refresh_disks_btn)
         self.source_scan_status = QWidget()
@@ -1326,12 +1338,12 @@ class MainWindow(QMainWindow):
         self.source_scan_label.setWordWrap(True)
         scan_row.addWidget(self.source_scan_label, 1)
         self.source_scan_status.hide()
-        self.show_loop_checkbox = FormCheckBox("Показывать loop-устройства")
+        self.show_loop_checkbox = FormCheckBox(tr("Показывать loop-устройства"))
         self.show_loop_checkbox.setVisible(os.name != "nt")
         self.show_loop_checkbox.setToolTip(
-            "Показывать /dev/loop* в списке. Linux создаёт такие устройства для Snap, "
+            tr("Показывать /dev/loop* в списке. Linux создаёт такие устройства для Snap, "
             "контейнеров, образов и других системных задач; обычно они не нужны для "
-            "выбора физического диска и скрыты по умолчанию. Включай для тестов образов."
+            "выбора физического диска и скрыты по умолчанию. Включай для тестов образов.")
         )
         self.show_loop_checkbox.toggled.connect(self.refresh_disks)
         operation_layout.addLayout(disk_row)
@@ -1343,29 +1355,29 @@ class MainWindow(QMainWindow):
         self.disk_details.setStyleSheet("color: #b2a1ff;")
         neon(self.disk_details, "#7f48ff", 9)
         operation_layout.addWidget(self.disk_details)
-        self.map_panel = FormSection("КАРТА ДИСКА")
+        self.map_panel = FormSection(tr("КАРТА ДИСКА"))
         forms_layout.addWidget(self.map_panel)
         forms_layout.addStretch(1)
         operation_layout = self.map_panel.content_layout
         operation_layout.addWidget(self.disk_map, 1)
 
-        self.clone_gpt_checkbox = FormCheckBox("Резервная GPT в конце образа / диска")
+        self.clone_gpt_checkbox = FormCheckBox(tr("Резервная GPT в конце образа / диска"))
         self.clone_gpt_checkbox.setChecked(True)
         self.clone_gpt_checkbox.setToolTip(
-            "ЧТЕНИЕ: работает при начале с LBA 0. Первичная GPT используется для создания резервной GPT "
+            tr("ЧТЕНИЕ: работает при начале с LBA 0. Первичная GPT используется для создания резервной GPT "
             "в самом конце образа. Если выбранный диапазон не оставляет места после последнего раздела, "
             "DiskStream автоматически увеличит конец диапазона на нужное число секторов. Последний раздел "
             "не обрезается; размер образа соответственно увеличится.\n"
             "ЗАПИСЬ: при начале с LBA 0 резервная GPT переносится к последнему сектору целевого диска, "
             "а контрольные суммы пересчитываются.\n"
-            "Для диапазона с ненулевого LBA и дисков без корректной GPT опция не применяется."
+            "Для диапазона с ненулевого LBA и дисков без корректной GPT опция не применяется.")
         )
         self.clone_gpt_checkbox.setWhatsThis(
-            "При чтении DiskStream проверяет первичную GPT и при необходимости автоматически "
+            tr("При чтении DiskStream проверяет первичную GPT и при необходимости автоматически "
             "увеличивает выбранный диапазон так, чтобы после последнего раздела поместились "
             "массив записей и резервный заголовок GPT. При записи резервная GPT переносится "
             "в последний логический сектор физического целевого диска. В обоих случаях "
-            "пересчитываются CRC заголовков. Флажок действует только для диапазона с LBA 0."
+            "пересчитываются CRC заголовков. Флажок действует только для диапазона с LBA 0.")
         )
         self.clone_gpt_checkbox.toggled.connect(self._refresh_section_statuses)
         disk_options = QHBoxLayout()
@@ -1383,21 +1395,21 @@ class MainWindow(QMainWindow):
         read_form.setContentsMargins(0, 3, 0, 3)
         read_form.setHorizontalSpacing(10)
         read_form.setVerticalSpacing(5)
-        read_form.addWidget(QLabel("Начальный LBA:"), 0, 0)
+        read_form.addWidget(QLabel(tr("Начальный LBA:")), 0, 0)
         self.read_start = QLineEdit("0")
         read_form.addWidget(self.read_start, 0, 1)
-        read_form.addWidget(QLabel("Конечный LBA (вкл.):"), 0, 2)
+        read_form.addWidget(QLabel(tr("Конечный LBA (вкл.):")), 0, 2)
         self.read_end = QLineEdit("0")
         read_form.addWidget(self.read_end, 0, 3)
-        read_form.addWidget(QLabel("Сжатие:"), 2, 0)
+        read_form.addWidget(QLabel(tr("Сжатие:")), 2, 0)
         self.compression_combo = FormComboBox()
-        self.compression_combo.addItem("Быстрее · -1", 1)
-        self.compression_combo.addItem("Баланс · -3", 3)
-        self.compression_combo.addItem("Плотнее · -6", 6)
+        self.compression_combo.addItem(tr("Быстрее · -1"), 1)
+        self.compression_combo.addItem(tr("Баланс · -3"), 3)
+        self.compression_combo.addItem(tr("Плотнее · -6"), 6)
         self.compression_combo.setCurrentIndex(1)
         self.compression_combo.setMaximumWidth(190)
         read_form.addWidget(self.compression_combo, 2, 1)
-        self.read_hint = QLabel("Разделы на карте — только визуальные ориентиры; в чтении доступны обе границы диапазона.")
+        self.read_hint = QLabel(tr("Разделы на карте — только визуальные ориентиры; в чтении доступны обе границы диапазона."))
         self.read_hint.setWordWrap(True)
         self.read_hint.setStyleSheet("color: #aab4bf; font-size: 13px;")
         read_form.addWidget(self.read_hint, 2, 2, 1, 2)
@@ -1415,20 +1427,20 @@ class MainWindow(QMainWindow):
         write_form.setContentsMargins(0, 3, 0, 3)
         write_form.setHorizontalSpacing(10)
         write_form.setVerticalSpacing(5)
-        self.lba0_checkbox = FormCheckBox("Начало образа — LBA 0 (запись с начала диска)")
+        self.lba0_checkbox = FormCheckBox(tr("Начало образа — LBA 0 (запись с начала диска)"))
         self.lba0_checkbox.setChecked(True)
         self.lba0_checkbox.toggled.connect(self._lba0_toggled)
         write_form.addWidget(self.lba0_checkbox, 0, 0, 1, 4)
-        write_form.addWidget(QLabel("Начальный LBA:"), 1, 0)
+        write_form.addWidget(QLabel(tr("Начальный LBA:")), 1, 0)
         self.write_start = QLineEdit("0")
         self.write_start.setReadOnly(True)
         self.write_start.editingFinished.connect(self._write_start_changed)
         write_form.addWidget(self.write_start, 1, 1)
-        write_form.addWidget(QLabel("Конечный LBA (вкл.):"), 1, 2)
+        write_form.addWidget(QLabel(tr("Конечный LBA (вкл.):")), 1, 2)
         self.write_end = QLineEdit("0")
         self.write_end.setReadOnly(True)
         write_form.addWidget(self.write_end, 1, 3)
-        self.write_hint = QLabel("При снятой галочке образ перемещается целиком; его длина фиксирована.")
+        self.write_hint = QLabel(tr("При снятой галочке образ перемещается целиком; его длина фиксирована."))
         self.write_hint.setWordWrap(True)
         self.write_hint.setStyleSheet("color: #aab4bf; font-size: 13px;")
         write_form.addWidget(self.write_hint, 2, 0, 1, 4)
@@ -1448,13 +1460,13 @@ class MainWindow(QMainWindow):
         self.route_summary.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.route_summary.setStyleSheet("color: #a4dcd7; padding-left: 6px;")
         action_row.addWidget(self.route_summary, 1)
-        self.start_button = QPushButton("Создать образ")
+        self.start_button = QPushButton(tr("Создать образ"))
         self.start_button.setMinimumHeight(46)
         self.start_glow = neon(self.start_button, "#05ffdf")
         self.start_button.clicked.connect(self.start_operation)
         self.start_button.setEnabled(False)
         action_row.addWidget(self.start_button)
-        self.cancel_button = QPushButton("Отмена")
+        self.cancel_button = QPushButton(tr("Отмена"))
         self.cancel_button.setMinimumHeight(46)
         self.cancel_button.setEnabled(False)
         self.cancel_button.clicked.connect(self.cancel_operation)
@@ -1471,7 +1483,7 @@ class MainWindow(QMainWindow):
         self.log_toggle_button.setChecked(False)
         self.log_toggle_button.setArrowType(Qt.ArrowType.RightArrow)
         self.log_toggle_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.log_toggle_button.setText("Показать журнал")
+        self.log_toggle_button.setText(tr("Показать журнал"))
         self.log_toggle_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.log_toggle_button.setMinimumHeight(30)
         self.log_toggle_button.setStyleSheet(
@@ -1490,11 +1502,11 @@ class MainWindow(QMainWindow):
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
         self.log.document().setMaximumBlockCount(1000)
-        self.log.setPlaceholderText("Здесь появятся сообщения о ходе операции.")
+        self.log.setPlaceholderText(tr("Здесь появятся сообщения о ходе операции."))
         log_layout.addWidget(self.log, 1)
         self.log_copy_button = QToolButton(self.log_frame)
-        self.log_copy_button.setText("Копировать")
-        self.log_copy_button.setToolTip("Скопировать весь журнал в буфер обмена")
+        self.log_copy_button.setText(tr("Копировать"))
+        self.log_copy_button.setToolTip(tr("Скопировать весь журнал в буфер обмена"))
         self.log_copy_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.log_copy_button.setStyleSheet(
             "QToolButton { color: #8fa3b5; background: transparent; border: 0; "
@@ -1522,25 +1534,37 @@ class MainWindow(QMainWindow):
         self._update_image_selection()
         if os.name == "nt" and not resolve_command("ssh"):
             self.windows_ssh_notice.setText(
-                "Для подключения по SSH включи «Клиент OpenSSH» в дополнительных компонентах Windows."
+                tr("Для подключения по SSH включи «Клиент OpenSSH» в дополнительных компонентах Windows.")
             )
             self.windows_ssh_notice.setVisible(self.storage_kind.currentData() == "ssh")
         self._refresh_section_statuses()
         if settings_error:
-            self._log(f"Настройки не загружены: {settings_error}")
+            self._log(tr("Настройки не загружены: {0}", settings_error))
 
     def _open_settings(self):
         if self.active_worker and self.active_worker.isRunning():
             return
         dialog = QDialog(self)
-        dialog.setWindowTitle("Настройки DiskStream")
+        dialog.setWindowTitle(tr("Настройки DiskStream"))
         layout = QVBoxLayout(dialog)
         tool_settings = self._windows_tool_settings(dialog, layout) if os.name == "nt" else None
-        save = FormCheckBox("Сохранять настройки в DiskStream.ini рядом с программой")
+        save = FormCheckBox(tr("Сохранять настройки в DiskStream.ini рядом с программой"))
         save.setChecked(self.settings.persistent)
+        language = FormComboBox()
+        for code, name in LANGUAGES.items():
+            language.addItem(name, code)
+        language.setCurrentIndex(language.findData(self.settings.language))
+        layout.addWidget(QLabel(tr("Язык после перезапуска / Language after restart")))
+        layout.addWidget(language)
+        def reset_language(checked):
+            if not checked:
+                language.setCurrentIndex(language.findData("ru"))
+
+        language.activated.connect(lambda _: save.setChecked(True))
+        save.toggled.connect(reset_language)
         layout.addWidget(save)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Отмена")
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText(tr("Отмена"))
         layout.addWidget(buttons)
         buttons.rejected.connect(dialog.reject)
 
@@ -1551,10 +1575,11 @@ class MainWindow(QMainWindow):
                 else:
                     updated = tool_settings(save.isChecked())
                     updated.xz_path(self.settings_file.parent)
+                updated = replace(updated, language=language.currentData())
                 if updated != self.settings:
                     updated.save(self.settings_file, self.settings)
             except (DiskStreamError, OSError, ValueError) as exc:
-                QMessageBox.warning(dialog, "Настройки не сохранены", str(exc))
+                QMessageBox.warning(dialog, tr("Настройки не сохранены"), str(exc))
                 return
             self.settings = updated
             dialog.accept()
@@ -1565,14 +1590,14 @@ class MainWindow(QMainWindow):
 
     def _windows_tool_settings(self, dialog: QDialog, layout: QVBoxLayout):
         dialog.setMinimumWidth(560)
-        layout.addWidget(QLabel("Одна папка с dd.exe и xz.exe:"))
+        layout.addWidget(QLabel(tr("Одна папка с dd.exe и xz.exe:")))
         folder = QLineEdit(self.settings.windows_tools_folder)
         folder.setReadOnly(True)
-        folder.setPlaceholderText("Программы DiskStream или системный XZ")
+        folder.setPlaceholderText(tr("Программы DiskStream или системный XZ"))
         layout.addWidget(folder)
         controls = QHBoxLayout()
-        choose = QPushButton("Выбрать папку…")
-        reset = QPushButton("По умолчанию")
+        choose = QPushButton(tr("Выбрать папку…"))
+        reset = QPushButton(tr("По умолчанию"))
         controls.addWidget(choose)
         controls.addWidget(reset)
         layout.addLayout(controls)
@@ -1582,7 +1607,7 @@ class MainWindow(QMainWindow):
         versions.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         versions.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
         layout.addWidget(versions)
-        notice = QLabel("Windows попросит подтвердить запуск внешнего DD с правами администратора перед каждой операцией.")
+        notice = QLabel(tr("Windows попросит подтвердить запуск внешнего DD с правами администратора перед каждой операцией."))
         notice.setWordWrap(True)
         layout.addWidget(notice)
         legacy_xz = self.settings.xz_folder
@@ -1602,7 +1627,7 @@ class MainWindow(QMainWindow):
                     else:
                         command = resolve_command("dd")
                         if not command:
-                            raise DiskStreamError("dd.exe не найден")
+                            raise DiskStreamError(tr("dd.exe не найден"))
                         path = Path(command)
                 except (DiskStreamError, OSError, ValueError) as exc:
                     lines.append(str(exc))
@@ -1611,13 +1636,13 @@ class MainWindow(QMainWindow):
                     details = version(path)
                 except (DiskStreamError, OSError, ValueError) as exc:
                     details = str(exc)
-                lines.append(f"Путь к {label}: {path}\n{details}")
+                lines.append(tr("Путь к {0}: {1}\n{2}", label, path, details))
             versions.setText("\n\n".join(lines))
             if dialog.isVisible():
                 dialog.adjustSize()
 
         def select_folder():
-            selected = QFileDialog.getExistingDirectory(dialog, "Папка с DD и XZ", folder.text())
+            selected = QFileDialog.getExistingDirectory(dialog, tr("Папка с DD и XZ"), folder.text())
             if selected:
                 folder.setText(str(Path(selected)))
                 folder.setCursorPosition(0)
@@ -1646,8 +1671,8 @@ class MainWindow(QMainWindow):
         command = str(custom) if custom is not None else resolve_command("xz")
         if command is None:
             if os.name == "nt":
-                raise DiskStreamError("Не найден XZ. Проверь установку или выбери папку с DD и XZ в настройках.")
-            raise DiskStreamError("Не найден системный XZ. Установи пакет xz-utils (или xz в твоём дистрибутиве).")
+                raise DiskStreamError(tr("Не найден XZ. Проверь установку или выбери папку с DD и XZ в настройках."))
+            raise DiskStreamError(tr("Не найден системный XZ. Установи пакет xz-utils (или xz в твоём дистрибутиве)."))
         return str(Path(command).absolute())
 
     def _storage_settings_changed(self, *_):
@@ -1663,77 +1688,77 @@ class MainWindow(QMainWindow):
 
         if kind == "ssh":
             if not resolve_command("ssh"):
-                return "Не найден системный SSH-клиент. Установи OpenSSH Client и повтори."
+                return tr("Не найден системный SSH-клиент. Установи OpenSSH Client и повтори.")
             if not self.ssh_host.text().strip() or not self.ssh_directory.text().strip():
-                return "Сначала укажите SSH-сервер и каталог хранилища."
+                return tr("Сначала укажите SSH-сервер и каталог хранилища.")
             if not self.ssh_connection_ok:
-                return "Сначала проверьте SSH-хранилище кнопкой «Проверить SSH»."
+                return tr("Сначала проверьте SSH-хранилище кнопкой «Проверить SSH».")
             if reading:
                 try:
                     validate_filename(self.output_name.text())
                 except DiskStreamError as exc:
                     return str(exc)
             elif not self.image_combo.currentData():
-                return "Сначала выберите существующий образ на SSH-сервере."
+                return tr("Сначала выберите существующий образ на SSH-сервере.")
         else:
             if kind == "smb" and not self.smb_mountpoint:
-                return "Сначала подключите SMB-ресурс: укажите адрес, логин и пароль."
+                return tr("Сначала подключите SMB-ресурс: укажите адрес, логин и пароль.")
             directory_text = self.storage_directory()
             directory = Path(directory_text).expanduser() if directory_text else None
             if directory is None or not directory.is_dir():
-                return "Сначала выберите или подключите каталог хранилища образов."
+                return tr("Сначала выберите или подключите каталог хранилища образов.")
             if reading:
                 try:
                     validate_filename(self.output_name.text())
                 except DiskStreamError as exc:
                     return str(exc)
                 if not os.access(directory, os.W_OK):
-                    return "У выбранного каталога нет прав на запись. Выберите другое хранилище."
+                    return tr("У выбранного каталога нет прав на запись. Выберите другое хранилище.")
             else:
                 name = self.image_combo.currentData()
                 if not name:
-                    return "Сначала выберите существующий образ в хранилище."
+                    return tr("Сначала выберите существующий образ в хранилище.")
                 image_path = directory / name
                 if not image_path.is_file() or not os.access(image_path, os.R_OK):
-                    return "Выбранный образ недоступен для чтения. Обновите список образов."
+                    return tr("Выбранный образ недоступен для чтения. Обновите список образов.")
 
         if not reading and not self.image_uncompressed_bytes:
-            return "Не удалось определить распакованный размер образа. Выберите другой образ."
+            return tr("Не удалось определить распакованный размер образа. Выберите другой образ.")
         return None
 
     def _operation_validation_error(self) -> str | None:
         if self._using_linux_source():
             if not 1 <= self._linux_source().port <= 65535:
-                return "Некорректный SSH-порт (1–65535)."
+                return tr("Некорректный SSH-порт (1–65535).")
             if self.scanned_source != self._linux_source() or not self._source_session_alive():
                 self._update_source_scan_status()
-                return "Подключите источник кнопкой «Подключить»."
+                return tr("Подключите источник кнопкой «Подключить».")
         disk = self.current_disk()
         if not disk:
-            return "Сначала выберите диск или блочное устройство."
+            return tr("Сначала выберите диск или блочное устройство.")
         try:
             if self.read_button.isChecked():
-                start = parse_lba(self.read_start.text(), "Начальный LBA")
-                end = parse_lba(self.read_end.text(), "Конечный LBA")
+                start = parse_lba(self.read_start.text(), tr("Начальный LBA"))
+                end = parse_lba(self.read_end.text(), tr("Конечный LBA"))
                 validate_range(start, end, disk)
             else:
                 if not self.image_uncompressed_bytes:
-                    return "Сначала выберите образ в хранилище."
+                    return tr("Сначала выберите образ в хранилище.")
                 if self.image_uncompressed_bytes % disk.logical_sector_size:
-                    return "Размер образа не кратен размеру логического сектора диска."
-                start = 0 if self.lba0_checkbox.isChecked() else parse_lba(self.write_start.text(), "Начальный LBA")
+                    return tr("Размер образа не кратен размеру логического сектора диска.")
+                start = 0 if self.lba0_checkbox.isChecked() else parse_lba(self.write_start.text(), tr("Начальный LBA"))
                 sectors = self.image_uncompressed_bytes // disk.logical_sector_size
                 if start < 0 or start + sectors > disk.sectors:
-                    return "Образ не помещается в выбранном положении на целевом диске."
+                    return tr("Образ не помещается в выбранном положении на целевом диске.")
                 if disk.has_mounted_partitions and os.name != "nt":
-                    return "На целевом диске есть смонтированные разделы — сначала размонтируйте их."
+                    return tr("На целевом диске есть смонтированные разделы — сначала размонтируйте их.")
                 if disk.active_swaps:
-                    return "На целевом диске есть активный swap — сначала отключите его."
+                    return tr("На целевом диске есть активный swap — сначала отключите его.")
                 if disk.read_only:
-                    return "Целевой диск доступен только для чтения."
+                    return tr("Целевой диск доступен только для чтения.")
                 if os.name == "nt" and (disk.is_boot or disk.is_system):
-                    role = "загрузочный" if disk.is_boot else "системный"
-                    return f"Запись на {role} диск Windows запрещена. Выбери отдельный накопитель."
+                    role = tr("загрузочный") if disk.is_boot else tr("системный")
+                    return tr("Запись на {0} диск Windows запрещена. Выбери отдельный накопитель.", role)
         except DiskStreamError as exc:
             return str(exc)
         return None
@@ -1742,7 +1767,7 @@ class MainWindow(QMainWindow):
         disk = self.current_disk()
         count = self.disk_map.end_lba_exclusive - self.disk_map.start_lba
         if disk and count > 0:
-            extent = "весь диск" if count == disk.sectors and not self.disk_map.start_lba else "диапазон"
+            extent = tr("весь диск") if count == disk.sectors and not self.disk_map.start_lba else tr("диапазон")
             self.route_summary.setText(f"{format_bytes(count * disk.logical_sector_size)} · {extent}")
         else:
             self.route_summary.clear()
@@ -1772,12 +1797,12 @@ class MainWindow(QMainWindow):
         if storage_error:
             self.validation_notice.setText(storage_error)
             self.forms_scroll.ensureWidgetVisible(self.storage_group.header)
-            self._log(f"Проверка не пройдена: {storage_error}")
+            self._log(tr("Проверка не пройдена: {0}", storage_error))
             return False
         if operation_error:
             self.validation_notice.setText(operation_error)
             self.forms_scroll.ensureWidgetVisible(self.operation_group.header)
-            self._log(f"Проверка не пройдена: {operation_error}")
+            self._log(tr("Проверка не пройдена: {0}", operation_error))
             return False
         self.validation_notice.clear()
         return True
@@ -1860,7 +1885,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(field_label)
         edit = QLineEdit(str(Path.home()))
         layout.addWidget(edit, 1)
-        button = QPushButton("Выбрать…")
+        button = QPushButton(tr("Выбрать…"))
         button.clicked.connect(lambda _=False, e=edit: self._choose_directory(e))
         layout.addWidget(button)
         return page, edit
@@ -1875,35 +1900,35 @@ class MainWindow(QMainWindow):
         self.smb_share = QLineEdit()
         self.smb_share.setPlaceholderText("//server/share")
         self.smb_username = QLineEdit()
-        self.smb_username.setPlaceholderText("логин")
+        self.smb_username.setPlaceholderText(tr("логин"))
         self.smb_password = QLineEdit()
-        self.smb_password.setPlaceholderText("пароль")
+        self.smb_password.setPlaceholderText(tr("пароль"))
         self.smb_password.setEchoMode(QLineEdit.EchoMode.Password)
         self.smb_domain = QLineEdit()
-        self.smb_domain.setPlaceholderText("домен (необязательно)")
+        self.smb_domain.setPlaceholderText(tr("домен (необязательно)"))
 
-        layout.addWidget(QLabel("Ресурс:"), 0, 0)
+        layout.addWidget(QLabel(tr("Ресурс:")), 0, 0)
         layout.addWidget(self.smb_share, 0, 1, 1, 2)
-        layout.addWidget(QLabel("Логин:"), 0, 3)
+        layout.addWidget(QLabel(tr("Логин:")), 0, 3)
         layout.addWidget(self.smb_username, 0, 4, 1, 2)
-        layout.addWidget(QLabel("Пароль:"), 1, 0)
+        layout.addWidget(QLabel(tr("Пароль:")), 1, 0)
         layout.addWidget(self.smb_password, 1, 1, 1, 2)
-        layout.addWidget(QLabel("Домен:"), 1, 3)
+        layout.addWidget(QLabel(tr("Домен:")), 1, 3)
         layout.addWidget(self.smb_domain, 1, 4)
 
-        self.smb_connect_button = QPushButton("Подключить")
+        self.smb_connect_button = QPushButton(tr("Подключить"))
         self.smb_connect_button.clicked.connect(self.mount_smb)
         layout.addWidget(self.smb_connect_button, 1, 5)
 
-        self.smb_status = QLabel("SMB — сетевой каталог с отдельной авторизацией. Пароль используется только для подключения и не сохраняется.")
+        self.smb_status = QLabel(tr("SMB — сетевой каталог с отдельной авторизацией. Пароль используется только для подключения и не сохраняется."))
         self.smb_status.setWordWrap(True)
         self.smb_status.setStyleSheet("color: #aab4bf;")
         layout.addWidget(self.smb_status, 2, 0, 1, 4)
-        self.smb_directory_button = QPushButton("Папка…")
+        self.smb_directory_button = QPushButton(tr("Папка…"))
         self.smb_directory_button.setEnabled(False)
         self.smb_directory_button.clicked.connect(self._choose_smb_directory)
         layout.addWidget(self.smb_directory_button, 2, 4)
-        self.smb_disconnect_button = QPushButton("Отключить")
+        self.smb_disconnect_button = QPushButton(tr("Отключить"))
         self.smb_disconnect_button.setEnabled(False)
         self.smb_disconnect_button.clicked.connect(self.unmount_smb)
         layout.addWidget(self.smb_disconnect_button, 2, 5)
@@ -1917,26 +1942,26 @@ class MainWindow(QMainWindow):
         layout.setHorizontalSpacing(8)
         layout.setVerticalSpacing(5)
         self.ssh_host = QLineEdit()
-        self.ssh_host.setPlaceholderText("backup.example.net или IP")
+        self.ssh_host.setPlaceholderText(tr("backup.example.net или IP"))
         self.ssh_user = QLineEdit()
-        self.ssh_user.setPlaceholderText("пользователь")
+        self.ssh_user.setPlaceholderText(tr("пользователь"))
         self.ssh_port = QLineEdit("22")
         self.ssh_port.setValidator(QIntValidator(1, 65535, self))
         self.ssh_port.setFixedWidth(70)
         self.ssh_directory = QLineEdit("/backup")
-        self.ssh_directory.setPlaceholderText("/путь/к/каталогу")
-        layout.addWidget(QLabel("Хост:"), 0, 0)
+        self.ssh_directory.setPlaceholderText(tr("/путь/к/каталогу"))
+        layout.addWidget(QLabel(tr("Хост:")), 0, 0)
         layout.addWidget(self.ssh_host, 0, 1)
-        layout.addWidget(QLabel("Логин:"), 0, 2)
+        layout.addWidget(QLabel(tr("Логин:")), 0, 2)
         layout.addWidget(self.ssh_user, 0, 3)
-        layout.addWidget(QLabel("Порт:"), 0, 4)
+        layout.addWidget(QLabel(tr("Порт:")), 0, 4)
         layout.addWidget(self.ssh_port, 0, 5)
-        layout.addWidget(QLabel("Каталог:"), 1, 0)
+        layout.addWidget(QLabel(tr("Каталог:")), 1, 0)
         layout.addWidget(self.ssh_directory, 1, 1, 1, 4)
-        self.ssh_test_button = QPushButton("Проверить SSH")
+        self.ssh_test_button = QPushButton(tr("Проверить SSH"))
         self.ssh_test_button.clicked.connect(self.test_ssh)
         layout.addWidget(self.ssh_test_button, 1, 5)
-        self.ssh_status = QLabel("Для доступа к хранилищу нужен SSH-ключ.")
+        self.ssh_status = QLabel(tr("Для доступа к хранилищу нужен SSH-ключ."))
         self.ssh_status.setWordWrap(True)
         self.ssh_status.setStyleSheet("color: #aab4bf;")
         layout.addWidget(self.ssh_status, 2, 0, 1, 6)
@@ -1950,12 +1975,12 @@ class MainWindow(QMainWindow):
         self.ssh_connection_ok = False
         self.ssh_status.setStyleSheet("color: #aab4bf;")
         if self.ssh_host.text().strip() and self.ssh_directory.text().strip():
-            self.ssh_status.setText("Настройки изменены. Проверьте подключение заново.")
+            self.ssh_status.setText(tr("Настройки изменены. Проверьте подключение заново."))
         self._refresh_section_statuses()
 
     def _choose_directory(self, edit: QLineEdit):
         directory = QFileDialog.getExistingDirectory(
-            self, "Выбрать каталог образов", edit.text() or str(Path.home())
+            self, tr("Выбрать каталог образов"), edit.text() or str(Path.home())
         )
         if directory:
             edit.setText(directory)
@@ -1967,10 +1992,10 @@ class MainWindow(QMainWindow):
         kind = self.storage_kind.currentData()
         local_browse = kind in {"local", "smb"}
         self.choose_write_image_btn.setVisible(local_browse)
-        self.choose_read_image_btn.setText("Выбрать…" if local_browse else "Имя на сервере…")
+        self.choose_read_image_btn.setText(tr("Выбрать…") if local_browse else tr("Имя на сервере…"))
         self.choose_read_image_btn.setToolTip(
-            "Открыть системный диалог сохранения образа" if local_browse
-            else "Указать имя файла в удалённом каталоге SSH"
+            tr("Открыть системный диалог сохранения образа") if local_browse
+            else tr("Указать имя файла в удалённом каталоге SSH")
         )
 
     def _storage_changed(self, *_):
@@ -2007,16 +2032,16 @@ class MainWindow(QMainWindow):
             return True
         if kind == "smb":
             if not self.smb_mountpoint:
-                QMessageBox.warning(self, "SMB", "Сначала подключи SMB-ресурс.")
+                QMessageBox.warning(self, "SMB", tr("Сначала подключи SMB-ресурс."))
                 return False
             mount_root = Path(self.smb_mountpoint).resolve()
             try:
                 directory.relative_to(mount_root)
             except ValueError:
-                QMessageBox.warning(self, "SMB", "Выбранная папка находится за пределами подключённого SMB-ресурса.")
+                QMessageBox.warning(self, "SMB", tr("Выбранная папка находится за пределами подключённого SMB-ресурса."))
                 return False
             self.smb_directory = str(directory)
-            self.smb_status.setText(f"Подключено: {self.smb_share.text().strip()} · {directory}")
+            self.smb_status.setText(tr("Подключено: {0} · {1}", self.smb_share.text().strip(), directory))
             self.refresh_images()
             return True
         return False
@@ -2026,22 +2051,22 @@ class MainWindow(QMainWindow):
         if kind == "ssh":
             current = self.output_name.text().strip() or "disk-image.img.xz"
             name, accepted = QInputDialog.getText(
-                self, "Имя удалённого образа", "Имя файла в каталоге SSH:", text=current
+                self, tr("Имя удалённого образа"), tr("Имя файла в каталоге SSH:"), text=current
             )
             if accepted and name.strip():
                 try:
                     self.output_name.setText(validate_filename(name.strip()))
                 except DiskStreamError as exc:
-                    QMessageBox.warning(self, "Имя образа", str(exc))
+                    QMessageBox.warning(self, tr("Имя образа"), str(exc))
             return
 
         start_dir = self.storage_directory() or str(Path.home())
         default_path = str(Path(start_dir) / (self.output_name.text().strip() or "disk-image.img.xz"))
         filename, _ = QFileDialog.getSaveFileName(
             self,
-            "Куда сохранить образ",
+            tr("Куда сохранить образ"),
             default_path,
-            "DiskStream image (*.img.xz);;Все файлы (*)",
+            tr("DiskStream image (*.img.xz);;Все файлы (*)"),
             options=QFileDialog.Option.DontConfirmOverwrite,
         )
         if not filename:
@@ -2058,24 +2083,24 @@ class MainWindow(QMainWindow):
         kind = self.storage_kind.currentData()
         if kind == "ssh":
             QMessageBox.information(
-                self, "SSH-хранилище", "Для SSH выбери образ из списка удалённого каталога выше."
+                self, tr("SSH-хранилище"), tr("Для SSH выбери образ из списка удалённого каталога выше.")
             )
             return
         if kind == "smb" and not self.smb_mountpoint:
-            QMessageBox.warning(self, "SMB", "Сначала подключи SMB-ресурс.")
+            QMessageBox.warning(self, "SMB", tr("Сначала подключи SMB-ресурс."))
             return
         start_dir = self.storage_directory() or str(Path.home())
         filename, _ = QFileDialog.getOpenFileName(
             self,
-            "Выбрать образ для записи",
+            tr("Выбрать образ для записи"),
             start_dir,
-            "DiskStream image (*.img.xz);;XZ-файлы (*.xz);;Все файлы (*)",
+            tr("DiskStream image (*.img.xz);;XZ-файлы (*.xz);;Все файлы (*)"),
         )
         if not filename:
             return
         path = Path(filename).expanduser()
         if not path.name.endswith(".img.xz"):
-            QMessageBox.warning(self, "Формат образа", "Выбери файл с расширением .img.xz.")
+            QMessageBox.warning(self, tr("Формат образа"), tr("Выбери файл с расширением .img.xz."))
             return
         if not self._set_storage_directory_from_file(path.parent):
             return
@@ -2089,7 +2114,7 @@ class MainWindow(QMainWindow):
         if not self.smb_mountpoint:
             return
         directory = QFileDialog.getExistingDirectory(
-            self, "Папка внутри SMB-ресурса", self.smb_directory or self.smb_mountpoint
+            self, tr("Папка внутри SMB-ресурса"), self.smb_directory or self.smb_mountpoint
         )
         if directory:
             self._set_storage_directory_from_file(Path(directory))
@@ -2102,17 +2127,17 @@ class MainWindow(QMainWindow):
         password = self.smb_password.text()
         domain = self.smb_domain.text().strip()
         if not share or not username or not password:
-            self.messages.warning(self, "SMB", "Укажи сетевой ресурс, логин и пароль.")
+            self.messages.warning(self, "SMB", tr("Укажи сетевой ресурс, логин и пароль."))
             return
         if not share.startswith("//") or share.count("/") < 3 or any(ch.isspace() for ch in share):
-            self.messages.warning(self, "SMB", "Адрес ресурса должен выглядеть как //server/share.")
+            self.messages.warning(self, "SMB", tr("Адрес ресурса должен выглядеть как //server/share."))
             return
         if os.name != "nt" and not self.privileged_client.ready:
             self.start_privileged_service()
-            self.messages.information(self, "SMB", "Сначала подтверди запрос Polkit, затем нажми «Подключить» ещё раз.")
+            self.messages.information(self, "SMB", tr("Сначала подтверди запрос Polkit, затем нажми «Подключить» ещё раз."))
             return
         self.smb_connect_button.setEnabled(False)
-        self.smb_status.setText("Подключаю SMB-ресурс…")
+        self.smb_status.setText(tr("Подключаю SMB-ресурс…"))
         self.smb_status.setStyleSheet("color: #e0b35c;")
         self.smb_worker = SmbWorker(
             self.privileged_client, "mount", share=share, username=username,
@@ -2128,10 +2153,10 @@ class MainWindow(QMainWindow):
         if self.smb_worker and self.smb_worker.isRunning():
             return
         if self.active_worker and self.active_worker.isRunning():
-            self.messages.warning(self, "SMB", "Сначала заверши дисковую операцию.")
+            self.messages.warning(self, "SMB", tr("Сначала заверши дисковую операцию."))
             return
         self.smb_disconnect_button.setEnabled(False)
-        self.smb_status.setText("Отключаю SMB-ресурс…")
+        self.smb_status.setText(tr("Отключаю SMB-ресурс…"))
         self.smb_worker = SmbWorker(self.privileged_client, "unmount", parent=self)
         self.smb_worker.result.connect(self._smb_result)
         self.smb_worker.start()
@@ -2147,7 +2172,7 @@ class MainWindow(QMainWindow):
             self.smb_connect_button.setEnabled(False)
             self.smb_disconnect_button.setEnabled(True)
             self.smb_directory_button.setEnabled(True)
-            self.smb_status.setText(f"Подключено: {self.smb_share.text().strip()} · {value}")
+            self.smb_status.setText(tr("Подключено: {0} · {1}", self.smb_share.text().strip(), value))
             self.smb_status.setStyleSheet("color: #72d49b;")
             self.refresh_images()
         elif ok:
@@ -2176,15 +2201,15 @@ class MainWindow(QMainWindow):
         port = int(self.ssh_port.text()) if self.ssh_port.text().isdigit() else 0
         directory = self.ssh_directory.text().strip()
         if not host or not directory:
-            raise DiskStreamError("Для SSH укажи хост и каталог.")
+            raise DiskStreamError(tr("Для SSH укажи хост и каталог."))
         if not 1 <= port <= 65535:
-            raise DiskStreamError("Некорректный SSH-порт (1–65535).")
+            raise DiskStreamError(tr("Некорректный SSH-порт (1–65535)."))
         target = ssh_target(host, user)
         return host, user, port, directory, target
 
     def test_ssh(self):
         if not resolve_command("ssh"):
-            self.messages.warning(self, "SSH-клиент не найден", "Установи системный клиент OpenSSH и повтори.")
+            self.messages.warning(self, tr("SSH-клиент не найден"), tr("Установи системный клиент OpenSSH и повтори."))
             return
         try:
             host, user, port, directory, _ = self._ssh_args()
@@ -2193,7 +2218,7 @@ class MainWindow(QMainWindow):
             return
         if self.ssh_test_worker and self.ssh_test_worker.isRunning():
             return
-        self.ssh_status.setText("Проверяю подключение…")
+        self.ssh_status.setText(tr("Проверяю подключение…"))
         self.ssh_test_button.setEnabled(False)
         self.ssh_test_worker = SshTestWorker(host, user, port, directory, self)
         self.ssh_test_worker.result.connect(self._ssh_test_result)
@@ -2217,7 +2242,7 @@ class MainWindow(QMainWindow):
                 directory_text = self.storage_directory()
                 directory = Path(directory_text).expanduser() if directory_text else None
                 if kind == "smb" and not self.smb_mountpoint:
-                    self.image_combo.addItem("(сначала подключите SMB)", "")
+                    self.image_combo.addItem(tr("(сначала подключите SMB)"), "")
                     names = None
                 elif directory is not None and directory.is_dir():
                     names = sorted(p.name for p in directory.iterdir() if p.is_file() and p.name.endswith(".img.xz"))
@@ -2238,9 +2263,9 @@ class MainWindow(QMainWindow):
             for name in names or []:
                 self.image_combo.addItem(name, name)
             if names == []:
-                self.image_combo.addItem("(образов не найдено)", "")
+                self.image_combo.addItem(tr("(образов не найдено)"), "")
         except Exception:
-            self.image_combo.addItem("(не удалось получить список)", "")
+            self.image_combo.addItem(tr("(не удалось получить список)"), "")
         self.image_combo.blockSignals(False)
         self._image_selected()
         self._refresh_section_statuses()
@@ -2271,7 +2296,7 @@ class MainWindow(QMainWindow):
                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 )
                 if proc.returncode != 0:
-                    raise DiskStreamError(proc.stderr.strip() or "Не удалось прочитать метаданные удалённого образа.")
+                    raise DiskStreamError(proc.stderr.strip() or tr("Не удалось прочитать метаданные удалённого образа."))
                 size = 0
                 for line in proc.stdout.splitlines():
                     fields = line.split("\t")
@@ -2282,16 +2307,16 @@ class MainWindow(QMainWindow):
                             pass
                         break
                 if size <= 0:
-                    raise DiskStreamError("Удалённый xz не сообщил размер образа.")
+                    raise DiskStreamError(tr("Удалённый xz не сообщил размер образа."))
             self.image_uncompressed_bytes = size
             disk = self.current_disk()
             if disk and size % disk.logical_sector_size == 0:
                 self.image_sectors = size // disk.logical_sector_size
             else:
                 self.image_sectors = None
-            self._log(f"Образ {name}: распакованный размер {format_bytes(size)}.")
+            self._log(tr("Образ {0}: распакованный размер {1}.", name, format_bytes(size)))
         except Exception as exc:
-            self._log(f"Не удалось прочитать размер образа: {exc}")
+            self._log(tr("Не удалось прочитать размер образа: {0}", exc))
         if self.write_button.isChecked():
             self._update_write_range()
         self._refresh_section_statuses()
@@ -2334,7 +2359,7 @@ class MainWindow(QMainWindow):
             self._set_disks([])
         self._update_source_scan_status()
         if log and was_connected:
-            self._log(f"SSH-соединение с источником {target} закрыто.")
+            self._log(tr("SSH-соединение с источником {0} закрыто.", target))
 
     def _confirm_disconnect_source(self):
         if not self.scanned_source:
@@ -2342,9 +2367,8 @@ class MainWindow(QMainWindow):
             return
         answer = self.messages.question(
             self,
-            "Отключить источник по SSH",
-            f"Отключиться от источника {self.scanned_source.target}?\n\n"
-            "Открытое SSH-соединение будет закрыто, список дисков очищен.",
+            tr("Отключить источник по SSH"),
+            tr("Отключиться от источника {0}?\n\nОткрытое SSH-соединение будет закрыто, список дисков очищен.", self.scanned_source.target),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -2375,15 +2399,15 @@ class MainWindow(QMainWindow):
             self.refresh_disks_btn.setCheckable(True)
             self.refresh_disks_btn.setChecked(connected)
             self.refresh_disks_btn.setText(
-                "Подключение…" if busy else ("Подключено" if connected else "Подключить")
+                tr("Подключение…") if busy else (tr("Подключено") if connected else tr("Подключить"))
             )
         else:
             self.source_summary.hide()
             self.refresh_disks_btn.setCheckable(False)
             self.refresh_disks_btn.setChecked(False)
-            self.refresh_disks_btn.setText("Обновить диски")
+            self.refresh_disks_btn.setText(tr("Обновить диски"))
         if busy:
-            self.source_scan_label.setText(f"Подключаюсь и ищу диски: {scan.source.target}…")
+            self.source_scan_label.setText(tr("Подключаюсь и ищу диски: {0}…", scan.source.target))
 
     def _source_mode_changed(self, *_):
         remote = self._using_linux_source()
@@ -2394,8 +2418,8 @@ class MainWindow(QMainWindow):
         self.read_end.setReadOnly(remote)
         self.disk_map.read_locked = remote
         self.read_hint.setText(
-            "Читается весь удалённый диск; GPT не изменяется. Живой снимок может быть несогласованным."
-            if remote else "Разделы на карте — только визуальные ориентиры; в чтении доступны обе границы диапазона."
+            tr("Читается весь удалённый диск; GPT не изменяется. Живой снимок может быть несогласованным.")
+            if remote else tr("Разделы на карте — только визуальные ориентиры; в чтении доступны обе границы диапазона.")
         )
         self._source_address_changed()
         if not remote:
@@ -2418,7 +2442,7 @@ class MainWindow(QMainWindow):
                 self._update_source_scan_status()
                 return
             if not 1 <= source.port <= 65535:
-                self.validation_notice.setText("Некорректный SSH-порт (1–65535).")
+                self.validation_notice.setText(tr("Некорректный SSH-порт (1–65535)."))
                 self._update_source_scan_status()
                 return
             self._close_source_client()
@@ -2427,31 +2451,27 @@ class MainWindow(QMainWindow):
             self.source_scan = SourceDiskScan(source, self)
             self.source_scan.finished.connect(self._source_scan_finished)
             self._update_source_scan_status()
-            self._log(f"Подключаюсь к источнику {source.target} и ищу диски…")
+            self._log(tr("Подключаюсь к источнику {0} и ищу диски…", source.target))
             self.source_scan.start()
             return
         try:
             disks = enumerate_disks(include_loop=self.show_loop_checkbox.isChecked())
         except Exception as exc:
-            self.messages.critical(self, "Список дисков", str(exc))
+            self.messages.critical(self, tr("Список дисков"), str(exc))
             return
         self._set_disks(disks)
-        self._log(f"Найдено блочных устройств: {len(disks)}.")
+        self._log(tr("Найдено блочных устройств: {0}.", len(disks)))
 
     def _confirm_host_key(self, error: UnknownHostKeyError) -> bool:
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Icon.Warning)
-        box.setWindowTitle("Новый SSH-ключ хоста")
-        box.setText(f"Хост {error.host} предъявил неизвестный ключ.")
+        box.setWindowTitle(tr("Новый SSH-ключ хоста"))
+        box.setText(tr("Хост {0} предъявил неизвестный ключ.", error.host))
         box.setInformativeText(
-            "Сверьте отпечаток с платой перед принятием. "
-            "После принятия ключ будет добавлен в ~/.ssh/known_hosts.\n\n"
-            f"Тип ключа: {error.key_type}\n"
-            f"Отпечаток: {error.fingerprint}\n\n"
-            "Принять ключ и подключиться?"
+            tr("Сверьте отпечаток с платой перед принятием. После принятия ключ будет добавлен в ~/.ssh/known_hosts.\n\nТип ключа: {0}\nОтпечаток: {1}\n\nПринять ключ и подключиться?", error.key_type, error.fingerprint)
         )
-        accept = box.addButton("Принять и подключиться", QMessageBox.ButtonRole.AcceptRole)
-        cancel = box.addButton("Отмена", QMessageBox.ButtonRole.RejectRole)
+        accept = box.addButton(tr("Принять и подключиться"), QMessageBox.ButtonRole.AcceptRole)
+        cancel = box.addButton(tr("Отмена"), QMessageBox.ButtonRole.RejectRole)
         box.setDefaultButton(cancel)
         box.setEscapeButton(cancel)
         box.exec()
@@ -2459,19 +2479,19 @@ class MainWindow(QMainWindow):
 
     def _handle_unknown_host_key(self, source: LinuxSSHSource, error: UnknownHostKeyError):
         if not self._confirm_host_key(error):
-            self._log(f"Ключ хоста {error.host} не принят; подключение отменено.")
+            self._log(tr("Ключ хоста {0} не принят; подключение отменено.", error.host))
             return
         try:
             source.remember_host_key(error)
         except OSError as exc:
-            self._log(f"Не удалось сохранить ключ хоста: {exc}")
+            self._log(tr("Не удалось сохранить ключ хоста: {0}", exc))
             self.messages.warning(
-                self, "SSH-ключ хоста",
-                f"Не удалось сохранить ключ в ~/.ssh/known_hosts:\n{exc}",
+                self, tr("SSH-ключ хоста"),
+                tr("Не удалось сохранить ключ в ~/.ssh/known_hosts:\n{0}", exc),
             )
             return
         self._log(
-            f"Ключ хоста {error.host} принят ({error.fingerprint}) и добавлен в known_hosts."
+            tr("Ключ хоста {0} принят ({1}) и добавлен в known_hosts.", error.host, error.fingerprint)
         )
         self.refresh_disks()
 
@@ -2500,7 +2520,7 @@ class MainWindow(QMainWindow):
             if scan.host_key_error is not None:
                 self._handle_unknown_host_key(scan.source, scan.host_key_error)
             else:
-                self.messages.warning(self, "Диски источника Linux по SSH", scan.error)
+                self.messages.warning(self, tr("Диски источника Linux по SSH"), scan.error)
         else:
             self._close_source_client()
             self.source_client = scan.client
@@ -2508,7 +2528,7 @@ class MainWindow(QMainWindow):
             self.scanned_source = scan.source
             self._set_disks(scan.disks)
             self._update_source_scan_status()
-            self._log(f"Подключено к источнику {scan.source.target}; найдено дисков: {len(scan.disks)}.")
+            self._log(tr("Подключено к источнику {0}; найдено дисков: {1}.", scan.source.target, len(scan.disks)))
 
     def _set_disks(self, disks: list[Disk]):
         current = self.disk_combo.currentData()
@@ -2533,7 +2553,7 @@ class MainWindow(QMainWindow):
         disk = self.current_disk()
         if self.read_button.isChecked():
             try:
-                starts_at_zero = parse_lba(self.read_start.text(), "Начальный LBA") == 0
+                starts_at_zero = parse_lba(self.read_start.text(), tr("Начальный LBA")) == 0
             except DiskStreamError:
                 starts_at_zero = False
             supported = bool(disk and disk.partition_table.lower() == "gpt" and starts_at_zero)
@@ -2542,18 +2562,18 @@ class MainWindow(QMainWindow):
         remote = self._using_linux_source()
         self.clone_gpt_checkbox.setEnabled(supported and not remote)
         if remote:
-            self.clone_gpt_checkbox.setToolTip("При чтении по SSH таблица GPT сохраняется без изменений.")
+            self.clone_gpt_checkbox.setToolTip(tr("При чтении по SSH таблица GPT сохраняется без изменений."))
             return
         self.clone_gpt_checkbox.setToolTip(
-            "ЧТЕНИЕ: работает при начале с LBA 0. Первичная GPT используется для создания резервной GPT "
+            tr("ЧТЕНИЕ: работает при начале с LBA 0. Первичная GPT используется для создания резервной GPT "
             "в самом конце образа. Если выбранный диапазон не оставляет места после последнего раздела, "
             "DiskStream автоматически увеличит конец диапазона на нужное число секторов. Последний раздел "
             "не обрезается; размер образа соответственно увеличится.\n"
             "ЗАПИСЬ: при начале с LBA 0 резервная GPT переносится к последнему сектору целевого диска, "
             "а контрольные суммы пересчитываются.\n"
-            "Для диапазона с ненулевого LBA и дисков без корректной GPT опция не применяется."
+            "Для диапазона с ненулевого LBA и дисков без корректной GPT опция не применяется.")
             if supported else
-            "Опция доступна только при работе с началом диска (LBA 0). Для чтения также требуется GPT-разметка."
+            tr("Опция доступна только при работе с началом диска (LBA 0). Для чтения также требуется GPT-разметка.")
         )
 
     def _disk_changed(self, *_):
@@ -2567,8 +2587,8 @@ class MainWindow(QMainWindow):
         self.disk_combo.setToolTip(friendly_device_label(disk) if disk else "")
         self.disk_details.setText(
             " · ".join(filter(None, (disk.model, disk.serial, format_bytes(disk.size_bytes),
-                                    "есть смонтированные разделы" if disk.has_mounted_partitions else "")))
-            if disk else "Диск не выбран"
+                                    tr("есть смонтированные разделы") if disk.has_mounted_partitions else "")))
+            if disk else tr("Диск не выбран")
         )
         if disk:
             self.read_start.setText("0")
@@ -2590,8 +2610,8 @@ class MainWindow(QMainWindow):
     def _arrange_route(self):
         reading = self.read_button.isChecked()
         first, last = (self.operation_group, self.storage_group) if reading else (self.storage_group, self.operation_group)
-        first.header.setText("ОТКУДА · " + ("ДИСК" if reading else "ОБРАЗ"))
-        last.header.setText("КУДА · " + ("ОБРАЗ" if reading else "ДИСК"))
+        first.header.setText(tr("ОТКУДА · ") + (tr("ДИСК") if reading else tr("ОБРАЗ")))
+        last.header.setText(tr("КУДА · ") + (tr("ОБРАЗ") if reading else tr("ДИСК")))
         if self.route.indexOf(first) != 0:
             self.route.removeWidget(first)
             self.route.removeWidget(last)
@@ -2624,8 +2644,8 @@ class MainWindow(QMainWindow):
         self.mode_controls.setCurrentIndex(0 if is_read else 1)
         self.image_selection_stack.setCurrentIndex(0 if is_read else 1)
         self._update_image_selection()
-        self.start_button.setText("Создать образ" if is_read else "Записать образ на диск")
-        self.image_label.setText("Новый образ:" if is_read else "Готовый образ:")
+        self.start_button.setText(tr("Создать образ") if is_read else tr("Записать образ на диск"))
+        self.image_label.setText(tr("Новый образ:") if is_read else tr("Готовый образ:"))
         self.disk_map.set_mode(mode)
         if not is_read:
             self._update_write_range()
@@ -2655,11 +2675,11 @@ class MainWindow(QMainWindow):
         if not disk:
             return
         try:
-            start = parse_lba(self.read_start.text(), "Начальный LBA")
-            end = parse_lba(self.read_end.text(), "Конечный LBA")
+            start = parse_lba(self.read_start.text(), tr("Начальный LBA"))
+            end = parse_lba(self.read_end.text(), tr("Конечный LBA"))
             validate_range(start, end, disk)
         except DiskStreamError as exc:
-            self.messages.warning(self, "Диапазон LBA", str(exc))
+            self.messages.warning(self, tr("Диапазон LBA"), str(exc))
             return
         self.disk_map.set_range(start, end)
         self._update_gpt_checkbox_state()
@@ -2690,12 +2710,12 @@ class MainWindow(QMainWindow):
             self.disk_map.set_write_range(0, 0)
             return
         try:
-            start = 0 if self.lba0_checkbox.isChecked() else parse_lba(self.write_start.text(), "Начальный LBA")
+            start = 0 if self.lba0_checkbox.isChecked() else parse_lba(self.write_start.text(), tr("Начальный LBA"))
         except DiskStreamError as exc:
-            self.write_end.setText("ошибка LBA")
+            self.write_end.setText(tr("ошибка LBA"))
             return
         if start + sectors > disk.sectors:
-            self.write_end.setText("ВНЕ ДИСКА")
+            self.write_end.setText(tr("ВНЕ ДИСКА"))
             self.disk_map.set_write_range(max(0, min(start, disk.sectors - 1)), sectors)
             self._refresh_section_statuses()
             return
@@ -2713,7 +2733,7 @@ class MainWindow(QMainWindow):
             return kind, directory, host, user, port
         directory = self.storage_directory()
         if not directory or not Path(directory).expanduser().is_dir():
-            raise DiskStreamError("Выбери существующий каталог хранилища.")
+            raise DiskStreamError(tr("Выбери существующий каталог хранилища."))
         return kind, str(Path(directory).expanduser().resolve()), "", "", 22
 
     def start_privileged_service(self):
@@ -2724,7 +2744,7 @@ class MainWindow(QMainWindow):
             self.privileged_client.start()
             self._privilege_prompt_started = True
             auth_name = "UAC" if os.name == "nt" else "Polkit"
-            self.privilege_status.setText(f"Ожидается подтверждение {auth_name}…")
+            self.privilege_status.setText(tr("Ожидается подтверждение {0}…", auth_name))
             self.title_bar.set_privilege_color("#e0b35c")
             self.privilege_retry_button.setVisible(False)
         except Exception as exc:
@@ -2737,19 +2757,19 @@ class MainWindow(QMainWindow):
         state = self.privileged_client.state
         auth_name = "UAC" if os.name == "nt" else "Polkit"
         if state == "ready":
-            self.privilege_status.setText(f"{auth_name}: доступ к дискам получен.")
+            self.privilege_status.setText(tr("{0}: доступ к дискам получен.", auth_name))
             self.title_bar.set_privilege_color("#72d49b")
             self.privilege_retry_button.setVisible(False)
         elif state == "failed":
-            self.privilege_status.setText(self.privileged_client.error or f"{auth_name}: помощник остановлен.")
+            self.privilege_status.setText(self.privileged_client.error or tr("{0}: помощник остановлен.", auth_name))
             self.title_bar.set_privilege_color("#ff8e8e")
             self.privilege_retry_button.setVisible(True)
         elif state == "starting":
-            self.privilege_status.setText(f"Ожидается графическое подтверждение {auth_name}…")
+            self.privilege_status.setText(tr("Ожидается графическое подтверждение {0}…", auth_name))
             self.title_bar.set_privilege_color("#e0b35c")
             self.privilege_retry_button.setVisible(False)
         else:
-            self.privilege_status.setText(f"{auth_name}: помощник не запущен.")
+            self.privilege_status.setText(tr("{0}: помощник не запущен.", auth_name))
             self.title_bar.set_privilege_color("#e0b35c")
             self.privilege_retry_button.setVisible(True)
         busy = self.active_worker is not None and self.active_worker.isRunning()
@@ -2773,27 +2793,27 @@ class MainWindow(QMainWindow):
             xz_command = self._xz_command()
             if source is None and not self.privileged_client.ready:
                 auth_name = "UAC" if os.name == "nt" else "Polkit"
-                raise DiskStreamError(self.privileged_client.error or f"Ожидается {auth_name}-аутентификация. Запроси права повторно.")
+                raise DiskStreamError(self.privileged_client.error or tr("Ожидается {0}-аутентификация. Запроси права повторно.", auth_name))
             disk = self.current_disk()
             if not disk:
-                raise DiskStreamError("Не выбран физический диск.")
+                raise DiskStreamError(tr("Не выбран физический диск."))
             kind, directory, host, user, port = self._storage_and_filename()
             if kind == "ssh":
                 require_commands("ssh")
             clone_gpt = False
             if self.read_button.isChecked():
-                start = parse_lba(self.read_start.text(), "Начальный LBA")
-                end = parse_lba(self.read_end.text(), "Конечный LBA")
+                start = parse_lba(self.read_start.text(), tr("Начальный LBA"))
+                end = parse_lba(self.read_end.text(), tr("Конечный LBA"))
                 validate_range(start, end, disk)
                 if source is None and self.clone_gpt_checkbox.isChecked() and start == 0 and disk.partition_table.lower() == "gpt":
                     gpt_info = self.privileged_client.read_gpt_info(disk)
                     if not gpt_info.get("valid"):
-                        raise DiskStreamError(str(gpt_info.get("message") or "Не удалось прочитать первичную GPT."))
+                        raise DiskStreamError(str(gpt_info.get("message") or tr("Не удалось прочитать первичную GPT.")))
                     minimum_sectors = int(gpt_info.get("minimum_image_sectors") or 0)
                     selected_sectors = end + 1
                     if minimum_sectors <= 0 or minimum_sectors > disk.sectors:
                         raise DiskStreamError(
-                            "Не удалось разместить резервную GPT в пределах исходного диска после последнего раздела."
+                            tr("Не удалось разместить резервную GPT в пределах исходного диска после последнего раздела.")
                         )
                     if selected_sectors < minimum_sectors:
                         end = minimum_sectors - 1
@@ -2802,8 +2822,7 @@ class MainWindow(QMainWindow):
                         self.disk_map.set_range(start, end)
                         self._updating_range = False
                         self._log(
-                            f"Диапазон автоматически увеличен до LBA {end}: добавлено "
-                            f"{minimum_sectors - selected_sectors} секторов для резервной GPT."
+                            tr("Диапазон автоматически увеличен до LBA {0}: добавлено {1} секторов для резервной GPT.", end, minimum_sectors - selected_sectors)
                         )
                     clone_gpt = True
                 filename = validate_filename(self.output_name.text())
@@ -2811,17 +2830,16 @@ class MainWindow(QMainWindow):
                     require_commands("findmnt")
                 if source is None and kind in {"local", "smb"} and path_is_on_disk(directory, disk):
                     raise DiskStreamError(
-                        "Каталог назначения находится на том же физическом диске, который выбран для чтения.\n"
-                        "Выбери другое устройство или SSH-хранилище, иначе создание образа будет менять исходный диск во время чтения."
+                        tr("Каталог назначения находится на том же физическом диске, который выбран для чтения.\n"
+                        "Выбери другое устройство или SSH-хранилище, иначе создание образа будет менять исходный диск во время чтения.")
                     )
                 if kind in {"local", "smb"}:
                     target_path = Path(directory) / filename
                     if target_path.exists():
                         answer = self.messages.question(
                             self,
-                            "Перезаписать образ?",
-                            f"Файл уже существует:\n{target_path}\n\nСтарый образ будет заменён только после успешного создания нового. "
-                            "Если чтение или передача завершится ошибкой, старый файл останется. Продолжить?",
+                            tr("Перезаписать образ?"),
+                            tr("Файл уже существует:\n{0}\n\nСтарый образ будет заменён только после успешного создания нового. Если чтение или передача завершится ошибкой, старый файл останется. Продолжить?", target_path),
                             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                             QMessageBox.StandardButton.No,
                         )
@@ -2839,9 +2857,8 @@ class MainWindow(QMainWindow):
                     )
                     if remote_check.returncode == 0:
                         answer = self.messages.question(
-                            self, "Перезаписать образ?",
-                            f"На сервере уже существует:\n{remote_path}\n\n"
-                            "Старый образ будет заменён только после успешной передачи. Продолжить?",
+                            self, tr("Перезаписать образ?"),
+                            tr("На сервере уже существует:\n{0}\n\nСтарый образ будет заменён только после успешной передачи. Продолжить?", remote_path),
                             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                             QMessageBox.StandardButton.No,
                         )
@@ -2849,27 +2866,27 @@ class MainWindow(QMainWindow):
                             return
                     elif remote_check.returncode != 1:
                         raise DiskStreamError(
-                            remote_check.stderr.strip() or "Не удалось проверить наличие файла на SSH-сервере."
+                            remote_check.stderr.strip() or tr("Не удалось проверить наличие файла на SSH-сервере.")
                         )
                 if source is not None or disk.has_mounted_partitions or disk.active_swaps:
                     points = list(disk.mounted_points) + list(disk.active_swaps)
                     details = "\n".join(points)
                     if source is not None:
-                        details = f"Источник: {source.target}, {disk.path}.\n{details}\n\nХранилище должно быть вне исходного диска."
+                        details = tr("Источник: {0}, {1}.\n{2}\n\nХранилище должно быть вне исходного диска.", source.target, disk.path, details)
                     if source is not None and self.source_freeze.isChecked():
                         warning = (
-                            "\n\nНа время чтения файловые системы источника будут заморожены через fsfreeze. "
+                            tr("\n\nНа время чтения файловые системы источника будут заморожены через fsfreeze. "
                             "Если чтение прервётся, разморозка выполнится при завершении команды; "
-                            "при обрыве связи плату может потребоваться перезагрузить."
+                            "при обрыве связи плату может потребоваться перезагрузить.")
                         )
                     else:
                         warning = (
-                            "\n\nПоблочное чтение работающего диска может дать несогласованный образ. "
-                            "Продолжить только для экспериментального снимка?"
+                            tr("\n\nПоблочное чтение работающего диска может дать несогласованный образ. "
+                            "Продолжить только для экспериментального снимка?")
                         )
                     answer = self.messages.warning(
                         self,
-                        "Диск используется системой",
+                        tr("Диск используется системой"),
                         details + warning,
                         QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                         QMessageBox.StandardButton.No,
@@ -2899,61 +2916,60 @@ class MainWindow(QMainWindow):
                     source_client=self.source_client if source is not None else None,
                     freeze_source=self.source_freeze.isChecked() if source is not None else False,
                 )
-                self._log(f"Подготовлено чтение: {disk.path}, LBA {start}–{end}.")
+                self._log(tr("Подготовлено чтение: {0}, LBA {1}–{2}.", disk.path, start, end))
             else:
                 name = self.image_combo.currentData()
                 if not name:
-                    raise DiskStreamError("Выбери существующий .img.xz в хранилище.")
+                    raise DiskStreamError(tr("Выбери существующий .img.xz в хранилище."))
                 filename = name
                 if not self.image_uncompressed_bytes:
                     self._image_selected()
                 if not self.image_uncompressed_bytes:
-                    raise DiskStreamError("Не удалось определить распакованный размер образа.")
-                start = 0 if self.lba0_checkbox.isChecked() else parse_lba(self.write_start.text(), "Начальный LBA")
+                    raise DiskStreamError(tr("Не удалось определить распакованный размер образа."))
+                start = 0 if self.lba0_checkbox.isChecked() else parse_lba(self.write_start.text(), tr("Начальный LBA"))
                 clone_gpt = self.clone_gpt_checkbox.isChecked() and start == 0
                 if self.image_uncompressed_bytes % disk.logical_sector_size:
-                    raise DiskStreamError("Размер образа не кратен размеру логического сектора целевого диска.")
+                    raise DiskStreamError(tr("Размер образа не кратен размеру логического сектора целевого диска."))
                 sectors = self.image_uncompressed_bytes // disk.logical_sector_size
                 end = start + sectors - 1
                 if end >= disk.sectors:
-                    raise DiskStreamError(f"Образ не помещается на диск. Последний требуемый LBA: {end}; последний доступный: {disk.sectors - 1}.")
+                    raise DiskStreamError(tr("Образ не помещается на диск. Последний требуемый LBA: {0}; последний доступный: {1}.", end, disk.sectors - 1))
                 if disk.has_mounted_partitions and os.name != "nt":
                     raise DiskStreamError(
-                        "На целевом диске есть смонтированные разделы:\n"
+                        tr("На целевом диске есть смонтированные разделы:\n")
                         + "\n".join(disk.mounted_points)
-                        + "\n\nРазмонтируй их перед записью."
+                        + tr("\n\nРазмонтируй их перед записью.")
                     )
                 if disk.active_swaps:
                     raise DiskStreamError(
-                        "Разделы целевого диска используются как swap:\n"
+                        tr("Разделы целевого диска используются как swap:\n")
                         + "\n".join(disk.active_swaps)
-                        + "\n\nОтключи swap перед записью."
+                        + tr("\n\nОтключи swap перед записью.")
                     )
                 if disk.read_only:
-                    raise DiskStreamError("Целевой диск доступен только для чтения.")
+                    raise DiskStreamError(tr("Целевой диск доступен только для чтения."))
                 if os.name == "nt" and (disk.is_boot or disk.is_system):
-                    role = "загрузочный" if disk.is_boot else "системный"
+                    role = tr("загрузочный") if disk.is_boot else tr("системный")
                     raise DiskStreamError(
-                        f"Запись на {role} диск Windows запрещена. Выбери отдельный накопитель."
+                        tr("Запись на {0} диск Windows запрещена. Выбери отдельный накопитель.", role)
                     )
                 answer = self.messages.warning(
                     self,
-                    "Подтверждение записи на физический диск",
-                    f"Сейчас будет выполнена ПОБЛОЧНАЯ ЗАПИСЬ.\n\n"
-                    f"Целевой диск: {disk.path}\n"
-                    f"Модель: {disk.model or 'не определена'}\n"
-                    f"Серийный номер: {disk.serial or disk.wwn or 'не определён'}\n"
-                    f"Размер диска: {format_bytes(disk.size_bytes)}\n"
-                    f"Образ: {filename}\n"
-                    f"Распакованный размер: {format_bytes(self.image_uncompressed_bytes)}\n"
-                    f"Диапазон: LBA {start}–{end}\n"
-                    + ("Резервная GPT будет перенесена в конец целевого диска.\n" if clone_gpt else "")
-                    + ("Windows временно заблокирует и размонтирует тома этого диска на время записи. "
-                       "Если том занят открытыми файлами, операция будет отменена.\n" if os.name == "nt" and disk.has_mounted_partitions else "")
-                    + "\nСодержимое целевого диапазона будет безвозвратно заменено. "
+                    tr("Подтверждение записи на физический диск"),
+                    tr("Сейчас будет выполнена ПОБЛОЧНАЯ ЗАПИСЬ.\n\n"
+                       "Целевой диск: {0}\nМодель: {1}\nСерийный номер: {2}\n"
+                       "Размер диска: {3}\nОбраз: {4}\nРаспакованный размер: {5}\n"
+                       "Диапазон: LBA {6}–{7}\n",
+                       disk.path, disk.model or tr("не определена"),
+                       disk.serial or disk.wwn or tr("не определён"), format_bytes(disk.size_bytes),
+                       filename, format_bytes(self.image_uncompressed_bytes), start, end)
+                    + (tr("Резервная GPT будет перенесена в конец целевого диска.\n") if clone_gpt else "")
+                    + (tr("Windows временно заблокирует и размонтирует тома этого диска на время записи. "
+                       "Если том занят открытыми файлами, операция будет отменена.\n") if os.name == "nt" and disk.has_mounted_partitions else "")
+                    + tr("\nСодержимое целевого диапазона будет безвозвратно заменено. "
                     "При LBA 0 могут быть перезаписаны MBR и первичная GPT. "
                     "Уже существующие разделы целевого диска не сохраняются в пересекающейся области.\n\n"
-                    "Продолжить?",
+                    "Продолжить?"),
                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                     QMessageBox.StandardButton.No,
                 )
@@ -2979,23 +2995,23 @@ class MainWindow(QMainWindow):
                     clone_gpt=clone_gpt,
                     xz_command=xz_command,
                 )
-                self._log(f"Подготовлена запись: {filename} → {disk.path}, начальный LBA {start}.")
+                self._log(tr("Подготовлена запись: {0} → {1}, начальный LBA {2}.", filename, disk.path, start))
 
             if custom_tools:
                 path, digest, version = external_dd(custom_tools)
                 xz_version(Path(xz_command))
                 spec.external_dd = (str(path), digest)
-                self._log(f"Внешний DD: {path} · {version}. Подтверди запуск в отдельном окне Windows.")
+                self._log(tr("Внешний DD: {0} · {1}. Подтверди запуск в отдельном окне Windows.", path, version))
             self._start_worker(spec)
         except Exception as exc:
             message = str(exc)
-            if "Каталог назначения находится на том же физическом диске" in message:
+            if tr("Каталог назначения находится на том же физическом диске") in message:
                 self._storage_conflict_error = message.splitlines()[0]
                 self._validation_attempted["storage"] = True
                 self._refresh_section_statuses()
                 self.forms_scroll.ensureWidgetVisible(self.storage_group.header)
             self.validation_notice.setText(message.splitlines()[0])
-            self.messages.critical(self, "Не удалось запустить операцию", str(exc))
+            self.messages.critical(self, tr("Не удалось запустить операцию"), str(exc))
 
     def _start_worker(self, spec: OperationSpec):
         self.progress.setValue(0)
@@ -3017,8 +3033,8 @@ class MainWindow(QMainWindow):
         if self.active_worker and self.active_worker.isRunning():
             answer = self.messages.warning(
                 self,
-                "Отмена операции",
-                "Прервать поток? При записи на диск часть целевого диапазона уже может быть перезаписана. Продолжить отмену?",
+                tr("Отмена операции"),
+                tr("Прервать поток? При записи на диск часть целевого диапазона уже может быть перезаписана. Продолжить отмену?"),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
             )
@@ -3035,7 +3051,7 @@ class MainWindow(QMainWindow):
         if self._using_linux_source() and self.scanned_source is not None:
             target = self.scanned_source.target
             if not self._source_session_alive():
-                self._log(f"SSH-соединение с источником {target} потеряно.")
+                self._log(tr("SSH-соединение с источником {0} потеряно.", target))
                 self._set_disks([])
         self.start_button.setEnabled(self.privileged_client.ready or self._using_linux_source())
         self.cancel_button.setEnabled(False)
@@ -3051,7 +3067,7 @@ class MainWindow(QMainWindow):
             self.messages.information(self, "DiskStream", message)
             self.refresh_images()
         else:
-            self.messages.critical(self, "Ошибка операции", message)
+            self.messages.critical(self, tr("Ошибка операции"), message)
         self.active_worker = None
         self._refresh_section_statuses()
 
@@ -3067,7 +3083,7 @@ class MainWindow(QMainWindow):
         self.log_toggle_button.setArrowType(
             Qt.ArrowType.DownArrow if visible else Qt.ArrowType.RightArrow
         )
-        self.log_toggle_button.setText("Скрыть журнал" if visible else "Показать журнал")
+        self.log_toggle_button.setText(tr("Скрыть журнал") if visible else tr("Показать журнал"))
 
     def resizeEvent(self, event):  # noqa: N802 - Qt API
         super().resizeEvent(event)
@@ -3083,15 +3099,15 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event):  # noqa: N802
         if self.active_worker and self.active_worker.isRunning():
-            self.messages.warning(self, "Операция выполняется", "Сначала дождись завершения или отмени текущую операцию.")
+            self.messages.warning(self, tr("Операция выполняется"), tr("Сначала дождись завершения или отмени текущую операцию."))
             event.ignore()
             return
         if self.smb_worker and self.smb_worker.isRunning():
-            self.messages.warning(self, "SMB-подключение выполняется", "Дождись завершения подключения или отключения SMB.")
+            self.messages.warning(self, tr("SMB-подключение выполняется"), tr("Дождись завершения подключения или отключения SMB."))
             event.ignore()
             return
         if self.source_scan is not None and self.source_scan.isRunning():
-            self.messages.warning(self, "Поиск дисков", "Дождись завершения поиска дисков по SSH.")
+            self.messages.warning(self, tr("Поиск дисков"), tr("Дождись завершения поиска дисков по SSH."))
             event.ignore()
             return
         self.privilege_timer.stop()
@@ -3101,21 +3117,32 @@ class MainWindow(QMainWindow):
 
 
 def main() -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(allow_abbrev=False)
+    parser.add_argument("--lang", choices=LANGUAGES, help="Язык / Interface language")
+    parser.add_argument("--tui", action="store_true", help="Терминал / Linux terminal")
+    args, _ = parser.parse_known_args()
+    try:
+        set_language(args.lang or Settings.load(settings_path()).language)
+    except (ValueError, OSError):
+        # MainWindow reports settings errors in the log.
+        set_language("ru")
     # DiskStream's GUI must remain unprivileged; only the narrow helper is
     # started through pkexec. Running the whole GUI with sudo skips the Polkit
     # prompt and breaks desktop/portal integration.
     if os.name != "nt" and os.geteuid() == 0:
         print(
-            "Не запускай DiskStream через sudo. Запусти его обычным пользователем "
+            tr("Не запускай DiskStream через sudo. Запусти его обычным пользователем "
             "из меню приложений или командой /usr/bin/diskstream: права на дисковые "
-            "операции приложение запросит самостоятельно через Polkit.",
+            "операции приложение запросит самостоятельно через Polkit."),
             file=sys.stderr,
         )
         return 1
 
-    if "--tui" in sys.argv[1:]:
+    if args.tui:
         if not sys.platform.startswith("linux") or not sys.stdin.isatty() or not sys.stdout.isatty():
-            print("Для --tui нужен интерактивный терминал Linux.", file=sys.stderr)
+            print(tr("Для --tui нужен интерактивный терминал Linux."), file=sys.stderr)
             return 1
         from .tui import run
 

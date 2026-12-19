@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 from tempfile import NamedTemporaryFile
 
+from .i18n import LANGUAGES, tr
+
 
 def settings_path() -> Path:
     compiled = globals().get("__compiled__")
@@ -24,17 +26,18 @@ class Settings:
     xz_folder: str = ""
     persistent: bool = False
     windows_tools_folder: str = ""
+    language: str = "ru"
 
     def __post_init__(self):
         if self.xz_folder in {".", ".."} or self.xz_folder.endswith((" ", ".")) or any(
             char in '<>:"/\\|?*' or ord(char) < 32 for char in self.xz_folder
         ):
-            raise ValueError("Укажи имя одного подкаталога без пути или оставь поле пустым.")
+            raise ValueError(tr("Укажи имя одного подкаталога без пути или оставь поле пустым."))
         if self.windows_tools_folder and (
             not PureWindowsPath(self.windows_tools_folder).is_absolute()
             or any(ord(char) < 32 for char in self.windows_tools_folder)
         ):
-            raise ValueError("Выбери папку программ по полному пути.")
+            raise ValueError(tr("Выбери папку программ по полному пути."))
 
     @classmethod
     def load(cls, path: Path) -> "Settings":
@@ -45,13 +48,15 @@ class Settings:
         except FileNotFoundError:
             return cls()
         except (configparser.Error, UnicodeError) as exc:
-            raise ValueError(f"Не удалось прочитать {path}: {exc}") from exc
+            raise ValueError(tr("Не удалось прочитать {0}: {1}", path, exc)) from exc
         if not config.has_section("DiskStream"):
             return cls()
+        language = config.get("DiskStream", "language", fallback="ru")
         return cls(
             config.get("DiskStream", "xz_folder", fallback=""),
             persistent=True,
             windows_tools_folder=config.get("DiskStream", "windows_tools_folder", fallback=""),
+            language=language if language in LANGUAGES else "ru",
         )
 
     def save(self, path: Path, previous: "Settings") -> None:
@@ -61,9 +66,11 @@ class Settings:
             return
 
         if path.exists() and not previous.persistent:
-            raise ValueError(f"Файл {path} уже существует. DiskStream не будет его перезаписывать.")
+            raise ValueError(tr("Файл {0} уже существует. DiskStream не будет его перезаписывать.", path))
         config = configparser.ConfigParser(interpolation=None)
         config.add_section("DiskStream")
+        if self.language != "ru":
+            config["DiskStream"]["language"] = self.language
         if self.xz_folder:
             config["DiskStream"]["xz_folder"] = self.xz_folder
         if self.windows_tools_folder:
@@ -90,5 +97,5 @@ class Settings:
         else:
             return None
         if not path.is_file() or not os.access(path, os.X_OK):
-            raise ValueError(f"Исполняемый XZ не найден: {path}")
+            raise ValueError(tr("Исполняемый XZ не найден: {0}", path))
         return path.resolve()

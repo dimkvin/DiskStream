@@ -1,21 +1,16 @@
 # Windows vendor tools
 
-Эта папка находится под `.gitignore`. Положи сюда только внешние исполняемые файлы и DLL,
-которые нужны будущему Windows backend DiskStream. `pyencase` копирует её содержимое рядом
-с приложением при упаковке.
+EXE и DLL в этой папке исключены из Git. Установщик копирует инструменты рядом
+с приложением, а Windows onefile включает их в `DiskStreamTools`.
 
 Подготовленные имена:
 
 - `xz.exe` — из официального Windows ZIP `xz-5.8.5-windows.zip`: [XZ Utils — загрузки](https://tukaani.org/xz/); положить рядом необходимые DLL из архива.
 - `dd.exe` — предпочтительный Windows-порт Chrysocome, portable ZIP **0.6 beta 3**: [страница RebootTools](https://reboottools.com/programs/dd-for-windows/) · [прямой ZIP](https://reboottools.com/wp-content/uploads/dd/dd-0.6beta3.zip). Документация параметров: https://uranus.chrysocome.net/linux/rawwrite/dd.htm.
-- `uu-dd.exe` — необязательный запасной вариант из MSYS2 UCRT64 пакета `mingw-w64-ucrt-x86_64-uutils-coreutils`:
-  https://packages.msys2.org/packages/mingw-w64-ucrt-x86_64-uutils-coreutils
-- DLL-зависимости `uu-dd.exe` — скопировать из MSYS2 UCRT64 согласно `ldd`.
 
 RebootTools распространяет старый Chrysocome-порт (версия 0.6 beta 3), а не GNU coreutils `dd`.
-Перед включением его в Windows backend нужно отдельно проверить совместимость ключей и единицы
-измерения смещений. Linux backend использует GNU-расширения byte-offset, которые нельзя
-автоматически считать поддерживаемыми этим портом.
+`uu-dd.exe` из MSYS2 не подходит для используемого интерфейса физических дисков.
+Перед публикацией сборки проверь лицензии и условия поставки каждого вложенного файла.
 
 XZ Utils 5.8.5 (2026-12-03) — актуальная стабильная версия: исправляет ошибки безопасности
 и повреждение данных при сжатии, выявленные в более ранних стабильных выпусках. Официальный
