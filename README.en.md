@@ -17,7 +17,17 @@ DiskStream streams a physical disk or a range of logical sectors directly into a
 
 ## Installation
 
-Run from source with Git and Python 3.11+ including `venv` and `pip`. The commands below install PySide6 and Paramiko in a virtual environment. You only need the build submodule to create standalone packages.
+For automatic environment setup, install the OS tools listed below and use [pyencase](https://github.com/dimkvin/pyencase). The launcher needs Python 3.8+ and prepares the project environment via uv.
+
+```bash
+git clone --recurse-submodules https://github.com/dimkvin/DiskStream.git
+cd DiskStream
+python3 -m tools.pyencase run -- --lang en
+```
+
+For an existing checkout initialize the submodule with `git submodule update --init --recursive`. On Windows use `py -3` instead of `python3`. For the Linux terminal add `--tui` after `--`.
+
+Alternatively, run from source with Git and Python 3.11+ including `venv` and `pip`. The manual installation below installs PySide6 and Paramiko in a virtual environment without the submodule.
 
 ```bash
 git clone https://github.com/dimkvin/DiskStream.git

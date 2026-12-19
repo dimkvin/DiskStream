@@ -25,9 +25,21 @@ DiskStream читает физический диск или выбранный 
 <a id="start"></a>
 ## Быстрый старт / Quick start
 
-Сейчас проект можно запустить из исходников. Нужны Git, Python 3.11+ с `venv` и `pip`. PySide6 и Paramiko установятся в виртуальное окружение. Для обычного запуска сборщик не нужен.
+Для запуска из исходников выбери один из двух вариантов. В обоих случаях PySide6 и Paramiko установятся в виртуальное окружение.
 
-*Run from source with Git and Python 3.11+. Follow the commands for your platform. [Full instructions in English](README.en.md).*
+*Choose automatic setup with pyencase or manual installation with Python 3.11+ and pip. [Full instructions in English](README.en.md).*
+
+**Быстрый вариант с [pyencase](https://github.com/dimkvin/pyencase)** — Git и Python 3.8+ для загрузчика. Он сам подготовит `.venv` через `uv`. Системные зависимости для своей ОС установи по инструкции ниже. Для обычного запуска через `pip` пропусти этот блок.
+
+```bash
+git clone --recurse-submodules https://github.com/dimkvin/DiskStream.git
+cd DiskStream
+python3 -m tools.pyencase run
+```
+
+Если проект уже клонирован, выполни `git submodule update --init --recursive` в его корне. Для терминала Linux: `python3 -m tools.pyencase run -- --tui`. В Windows вместо `python3` можно использовать `py -3`.
+
+**Вариант с pip / Manual installation:** нужны Git и Python 3.11+ с `venv` и `pip`.
 
 ```bash
 git clone https://github.com/dimkvin/DiskStream.git
