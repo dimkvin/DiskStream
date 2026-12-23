@@ -1,8 +1,11 @@
 # Windows backend
 
 Windows-реализация DiskStream использует встроенный PowerShell Storage API для обнаружения
-дисков, Chrysocome/RebootTools `dd.exe` для потокового доступа к `\\.\PhysicalDriveN`,
-XZ Utils для сжатия и отдельный UAC-помощник для операций с физическими устройствами.
+дисков, а при его отсутствии (например, в WinPE без PowerShell-модуля Storage) — резервный
+запрос к WMI-провайдеру Storage (`root\Microsoft\Windows\Storage`, классы `MSFT_Disk`,
+`MSFT_Partition`, `MSFT_Volume`) через `Get-WmiObject`. Chrysocome/RebootTools `dd.exe`
+используется для потокового доступа к `\\.\PhysicalDriveN`, XZ Utils для сжатия и отдельный
+UAC-помощник для операций с физическими устройствами.
 
 ## Подготовка
 
@@ -16,8 +19,10 @@ XZ Utils для сжатия и отдельный UAC-помощник для �
 зависимостью Windows и не упаковывается.
 
 Список дисков и привязка каталогов к физическим накопителям в Windows получаются через
-встроенный PowerShell Storage API (`Get-Disk`, `Get-Partition`, `Get-Volume`). Утилиты
-Linux `lsblk` и `findmnt` в Windows-сборке не нужны.
+встроенный PowerShell Storage API (`Get-Disk`, `Get-Partition`, `Get-Volume`), а если модуль
+Storage недоступен — через те же Storage-классы WMI (`MSFT_Disk`, `MSFT_Partition`,
+`MSFT_Volume`) командлетом `Get-WmiObject`. Утилиты Linux `lsblk` и `findmnt` в Windows-сборке
+не нужны.
 
 ## Привилегии и безопасность записи
 

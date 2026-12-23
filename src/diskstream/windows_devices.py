@@ -8,6 +8,7 @@ RebootTools/Chrysocome dd.exe.
 from __future__ import annotations
 
 import base64
+import html
 import json
 import os
 import re
@@ -86,6 +87,116 @@ $disks = @(Get-Disk | Sort-Object Number | ForEach-Object {
 [Console]::Out.Write((ConvertTo-Json -InputObject @($disks) -Depth 7 -Compress))
 """
 
+# WinPE содержит WMI-провайдер Storage (классы MSFT_*), но не PowerShell-модуль
+# Storage с Get-Disk/Get-Partition/Get-Volume. Поэтому при недоступности cmdlet'ов
+# читаем те же сведения через Get-WmiObject из root\Microsoft\Windows\Storage.
+_WMI_POWERSHELL_SCRIPT = r"""
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+$volumesByPath = @{}
+$volumesByLetter = @{}
+foreach ($volume in @(Get-WmiObject -Namespace root\Microsoft\Windows\Storage -Class MSFT_Volume -ErrorAction SilentlyContinue)) {
+    if ($volume.Path) {
+        $key = ([string]$volume.Path).TrimEnd('\').ToLowerInvariant()
+        $volumesByPath[$key] = $volume
+    }
+    if ($volume.DriveLetter) {
+        $letter = ([string]$volume.DriveLetter).TrimEnd(':').ToUpperInvariant()
+        $volumesByLetter[$letter] = $volume
+    }
+}
+$allPartitions = @(Get-WmiObject -Namespace root\Microsoft\Windows\Storage -Class MSFT_Partition -ErrorAction SilentlyContinue)
+$busNames = @{
+    0 = 'Unknown'; 1 = 'SCSI'; 2 = 'ATAPI'; 3 = 'ATA'; 4 = '1394'; 5 = 'SSA'
+    6 = 'Fibre'; 7 = 'USB'; 8 = 'RAID'; 9 = 'iSCSI'; 10 = 'SAS'; 11 = 'SATA'
+    12 = 'SD'; 13 = 'MMC'; 14 = 'Virtual'; 15 = 'File Backed Virtual'
+    16 = 'Spaces'; 17 = 'NVMe'; 18 = 'SCM'; 19 = 'UFS'
+}
+$styleNames = @{ 0 = 'RAW'; 1 = 'MBR'; 2 = 'GPT' }
+$disks = @(Get-WmiObject -Namespace root\Microsoft\Windows\Storage -Class MSFT_Disk -ErrorAction Stop | Sort-Object Number | ForEach-Object {
+    $disk = $_
+    $diskNumber = [int]$disk.Number
+    $partitions = @($allPartitions | Where-Object { [int]$_.DiskNumber -eq $diskNumber } | Sort-Object PartitionNumber | ForEach-Object {
+        $partition = $_
+        $accessPaths = @($partition.AccessPaths)
+        $volumePath = @($accessPaths | Where-Object {
+            [string]$_ -match '^\\\\\?\\Volume\{[^}]+\}\\?$'
+        }) | Select-Object -First 1
+        $volume = $null
+        if ($volumePath) {
+            $key = ([string]$volumePath).TrimEnd('\').ToLowerInvariant()
+            if ($volumesByPath.ContainsKey($key)) { $volume = $volumesByPath[$key] }
+        }
+        if (-not $volume -and $partition.DriveLetter) {
+            $letter = ([string]$partition.DriveLetter).TrimEnd(':').ToUpperInvariant()
+            if ($volumesByLetter.ContainsKey($letter)) { $volume = $volumesByLetter[$letter] }
+        }
+        # Prefer the stable volume-GUID path. AccessPaths also contains folder
+        # mount points, which cannot be opened directly as a volume handle.
+        $mounts = @()
+        if ($partition.DriveLetter) {
+            $mounts += ([string]$partition.DriveLetter + ':\')
+        }
+        foreach ($accessPath in $accessPaths) {
+            # Volume GUID paths identify the volume but are not user mount
+            # points. Keep only drive letters and mounted-folder paths here.
+            if ($accessPath -and [string]$accessPath -notmatch '^\\\\\?\\Volume\{[^}]+\}\\?$') {
+                $mounts += [string]$accessPath
+            }
+        }
+        $partType = ''
+        $typeName = ''
+        if ($partition.GptType) {
+            $partType = [string]$partition.GptType
+            $typeName = 'GPT'
+        } elseif ($partition.MbrType) {
+            $typeName = 'MBR'
+            if ([int]$partition.MbrType -eq 66) { $partType = 'LDM' }
+        }
+        $fileSystem = ''
+        $label = ''
+        if ($volume) {
+            $fileSystem = [string]$volume.FileSystem
+            $label = [string]$volume.FileSystemLabel
+        }
+        [pscustomobject]@{
+            Number = [int]$partition.PartitionNumber
+            Offset = [UInt64]$partition.Offset
+            Size = [UInt64]$partition.Size
+            Type = $typeName
+            GptType = $partType
+            FileSystem = $fileSystem
+            Label = $label
+            VolumePath = [string]$volumePath
+            Mountpoints = @($mounts | Select-Object -Unique)
+        }
+    })
+    $bus = [int]$disk.BusType
+    $busName = [string]$bus
+    if ($busNames.ContainsKey($bus)) { $busName = [string]$busNames[$bus] }
+    $style = [int]$disk.PartitionStyle
+    $styleName = [string]$style
+    if ($styleNames.ContainsKey($style)) { $styleName = [string]$styleNames[$style] }
+    [pscustomobject]@{
+        Number = $diskNumber
+        Size = [UInt64]$disk.Size
+        LogicalSectorSize = [int]$disk.LogicalSectorSize
+        PhysicalSectorSize = [int]$disk.PhysicalSectorSize
+        FriendlyName = [string]$disk.FriendlyName
+        SerialNumber = ([string]$disk.SerialNumber).Trim()
+        UniqueId = ([string]$disk.UniqueId).Trim()
+        BusType = $busName
+        PartitionStyle = $styleName
+        IsReadOnly = [bool]$disk.IsReadOnly
+        IsOffline = [bool]$disk.IsOffline
+        IsBoot = [bool]$disk.IsBoot
+        IsSystem = [bool]$disk.IsSystem
+        Partitions = $partitions
+    }
+})
+[Console]::Out.Write((ConvertTo-Json -InputObject @($disks) -Depth 7 -Compress))
+"""
+
 
 def physical_drive_number(path: str) -> int:
     match = _PHYSICAL_DRIVE_RE.fullmatch(str(path))
@@ -108,8 +219,29 @@ def windows_powershell() -> str:
     )
 
 
-def _powershell_payload() -> list[dict[str, Any]]:
-    encoded = base64.b64encode(_POWERSHELL_SCRIPT.encode("utf-16le")).decode("ascii")
+def _clean_powershell_error(text: str) -> str:
+    """Достать читаемый текст ошибки из CLIXML, который PowerShell пишет в stderr
+    при перенаправлении вывода (иначе в диалог попадает весь XML)."""
+
+    if "#< CLIXML" not in text:
+        return text.strip()
+    parts = re.findall(r'<S S="Error">(.*?)</S>', text, re.DOTALL)
+    if not parts:
+        return text.strip()
+    cleaned = []
+    for part in parts:
+        value = html.unescape(part)
+        value = (
+            value.replace("_x000D_", "\r")
+            .replace("_x000A_", "\n")
+            .replace("_x0009_", "\t")
+        )
+        cleaned.append(value)
+    return "".join(cleaned).strip()
+
+
+def _run_powershell_script(script: str) -> list[dict[str, Any]]:
+    encoded = base64.b64encode(script.encode("utf-16le")).decode("ascii")
     command = [
         windows_powershell(),
         "-NoLogo",
@@ -134,7 +266,7 @@ def _powershell_payload() -> list[dict[str, Any]]:
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise DiskStreamError(f"Не удалось запросить список дисков Windows: {exc}") from exc
     if result.returncode != 0:
-        details = result.stderr.strip() or result.stdout.strip()
+        details = _clean_powershell_error(result.stderr.strip() or result.stdout.strip())
         raise DiskStreamError(
             details or "PowerShell не смог получить сведения о дисках. Проверь доступность модуля Storage."
         )
@@ -147,6 +279,18 @@ def _powershell_payload() -> list[dict[str, Any]]:
     if not isinstance(payload, list):
         raise DiskStreamError("PowerShell вернул неожиданный формат списка дисков.")
     return payload
+
+
+def _powershell_payload() -> list[dict[str, Any]]:
+    try:
+        return _run_powershell_script(_POWERSHELL_SCRIPT)
+    except DiskStreamError as primary_error:
+        try:
+            return _run_powershell_script(_WMI_POWERSHELL_SCRIPT)
+        except DiskStreamError as fallback_error:
+            raise DiskStreamError(
+                f"{primary_error}\nРезервный WMI-запрос списка дисков тоже не сработал: {fallback_error}"
+            ) from fallback_error
 
 
 def parse_windows_disk_payload(payload: list[dict[str, Any]]) -> list[Disk]:

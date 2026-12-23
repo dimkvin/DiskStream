@@ -194,3 +194,44 @@ def test_powershell_enumerator_filters_volume_guid_paths_from_mountpoints():
 
     assert "Volume GUID paths identify the volume but are not user mount" in _POWERSHELL_SCRIPT
     assert r"-notmatch '^\\\\\?\\Volume\{[^}]+\}\\?$'" in _POWERSHELL_SCRIPT
+
+
+def test_wmi_enumerator_filters_volume_guid_paths_from_mountpoints():
+    from diskstream.windows_devices import _WMI_POWERSHELL_SCRIPT
+
+    assert "Volume GUID paths identify the volume but are not user mount" in _WMI_POWERSHELL_SCRIPT
+    assert "MSFT_Disk" in _WMI_POWERSHELL_SCRIPT
+    assert "Get-WmiObject" in _WMI_POWERSHELL_SCRIPT
+    assert "Get-Disk" not in _WMI_POWERSHELL_SCRIPT
+
+
+def test_powershell_payload_falls_back_to_wmi_when_storage_module_is_unavailable(monkeypatch):
+    from diskstream import windows_devices
+
+    calls = []
+
+    def fake_run(script):
+        calls.append(script)
+        if len(calls) == 1:
+            raise DiskStreamError("Get-Disk : не распознано как имя командлета")
+        return sample_payload()
+
+    monkeypatch.setattr(windows_devices, "_run_powershell_script", fake_run)
+
+    assert windows_devices._powershell_payload() == sample_payload()
+    assert len(calls) == 2
+    assert "Get-Disk" in calls[0]
+    assert "MSFT_Disk" in calls[1]
+
+
+def test_powershell_error_clixml_is_shown_as_readable_text():
+    from diskstream.windows_devices import _clean_powershell_error
+
+    raw = (
+        '#< CLIXML\r\n<Objs Version="1.1.0.1"><Obj S="progress"></Obj>'
+        '<S S="Error">Get-Disk : не распознано&lt;x&gt;</S>'
+        '<S S="Error">_x000D__x000A_+ CategoryInfo : ObjectNotFound</S></Objs>'
+    )
+
+    assert _clean_powershell_error(raw) == "Get-Disk : не распознано<x>\r\n+ CategoryInfo : ObjectNotFound"
+    assert _clean_powershell_error("  обычная ошибка  ") == "обычная ошибка"
