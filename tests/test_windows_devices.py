@@ -224,6 +224,61 @@ def test_powershell_payload_falls_back_to_wmi_when_storage_module_is_unavailable
     assert "MSFT_Disk" in calls[1]
 
 
+def test_powershell_output_parser_builds_disk_payload_with_escaped_fields():
+    from diskstream.windows_devices import _parse_powershell_output
+
+    output = "\n".join(
+        [
+            "DISK\t2\t68719476736\t512\t4096\tUSB\\tSSD\tSERIAL-2\tWWN-2\tUSB\tGPT\tFalse\tFalse\tTrue\tFalse",
+            "PART\t2\t1\t1048576\t17179869184\tGPT\t{basic-data}\tNTFS\tDATA\t\\\\\\\\?\\\\Volume{123}\\\\",
+            "MNT\t2\t1\tE:\\",
+            "MNT\t2\t1\tC:\\mount\\\\media\\",
+        ]
+    )
+
+    payload = _parse_powershell_output(output)
+
+    assert payload == [
+        {
+            "Number": 2,
+            "Size": 68719476736,
+            "LogicalSectorSize": 512,
+            "PhysicalSectorSize": 4096,
+            "FriendlyName": "USB\tSSD",
+            "SerialNumber": "SERIAL-2",
+            "UniqueId": "WWN-2",
+            "BusType": "USB",
+            "PartitionStyle": "GPT",
+            "IsReadOnly": False,
+            "IsOffline": False,
+            "IsBoot": True,
+            "IsSystem": False,
+            "Partitions": [
+                {
+                    "Number": 1,
+                    "Offset": 1048576,
+                    "Size": 17179869184,
+                    "Type": "GPT",
+                    "GptType": "{basic-data}",
+                    "FileSystem": "NTFS",
+                    "Label": "DATA",
+                    "VolumePath": "\\\\?\\Volume{123}\\",
+                    "Mountpoints": ["E:\\", "C:\\mount\\media\\"],
+                }
+            ],
+        }
+    ]
+    assert _parse_powershell_output("") == []
+
+
+def test_wmi_and_storage_scripts_avoid_convertto_json_for_winpe():
+    from diskstream.windows_devices import _POWERSHELL_SCRIPT, _WMI_POWERSHELL_SCRIPT
+
+    for script in (_POWERSHELL_SCRIPT, _WMI_POWERSHELL_SCRIPT):
+        assert "ConvertTo-Json" not in script
+        assert "Write-DsDisks $disks" in script
+
+
 def test_powershell_error_clixml_is_shown_as_readable_text():
     from diskstream.windows_devices import _clean_powershell_error
 

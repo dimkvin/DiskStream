@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import base64
 import html
-import json
 import os
 import re
 import shutil
@@ -23,7 +22,45 @@ _PHYSICAL_DRIVE_RE = re.compile("^" + re.escape(r"\\.\PhysicalDrive") + r"(?P<nu
 _VOLUME_GUID_RE = re.compile(r"^\\\\\?\\Volume\{[^}]+\}\\?$", re.IGNORECASE)
 _MAX_DD_BLOCK_SIZE = 1024 * 1024
 
-_POWERSHELL_SCRIPT = r"""
+
+# WinPE PowerShell урезан: нет ConvertTo-Json, поэтому оба скрипта печатают
+# строки с табуляцией и экранированием, а разбирает их Python.
+_PS_OUTPUT_HELPERS = r"""
+function ConvertTo-DsField($value) {
+    if ($null -eq $value) { return '' }
+    return ([string]$value).Replace('\', '\\').Replace("`t", '\t').Replace("`r", '\r').Replace("`n", '\n')
+}
+function Format-DsLine([string]$kind, [object[]]$fields) {
+    $parts = @($kind)
+    foreach ($field in $fields) { $parts += (ConvertTo-DsField $field) }
+    return ($parts -join "`t")
+}
+function Write-DsDisks($disks) {
+    $lines = New-Object System.Collections.ArrayList
+    foreach ($disk in @($disks)) {
+        [void]$lines.Add((Format-DsLine 'DISK' @(
+            $disk.Number, $disk.Size, $disk.LogicalSectorSize, $disk.PhysicalSectorSize,
+            $disk.FriendlyName, $disk.SerialNumber, $disk.UniqueId, $disk.BusType,
+            $disk.PartitionStyle, $disk.IsReadOnly, $disk.IsOffline, $disk.IsBoot, $disk.IsSystem)))
+        foreach ($partition in @($disk.Partitions)) {
+            [void]$lines.Add((Format-DsLine 'PART' @(
+                $disk.Number, $partition.Number, $partition.Offset, $partition.Size,
+                $partition.Type, $partition.GptType, $partition.FileSystem, $partition.Label,
+                $partition.VolumePath)))
+            foreach ($mount in @($partition.Mountpoints)) {
+                if ($mount) {
+                    [void]$lines.Add((Format-DsLine 'MNT' @($disk.Number, $partition.Number, $mount)))
+                }
+            }
+        }
+    }
+    if ($lines.Count -gt 0) {
+        [Console]::Out.Write(($lines -join "`n") + "`n")
+    }
+}
+"""
+
+_POWERSHELL_SCRIPT = _PS_OUTPUT_HELPERS + r"""
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 $disks = @(Get-Disk | Sort-Object Number | ForEach-Object {
@@ -84,13 +121,13 @@ $disks = @(Get-Disk | Sort-Object Number | ForEach-Object {
         Partitions = $partitions
     }
 })
-[Console]::Out.Write((ConvertTo-Json -InputObject @($disks) -Depth 7 -Compress))
+Write-DsDisks $disks
 """
 
 # WinPE содержит WMI-провайдер Storage (классы MSFT_*), но не PowerShell-модуль
 # Storage с Get-Disk/Get-Partition/Get-Volume. Поэтому при недоступности cmdlet'ов
 # читаем те же сведения через Get-WmiObject из root\Microsoft\Windows\Storage.
-_WMI_POWERSHELL_SCRIPT = r"""
+_WMI_POWERSHELL_SCRIPT = _PS_OUTPUT_HELPERS + r"""
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 $volumesByPath = @{}
@@ -194,7 +231,7 @@ $disks = @(Get-WmiObject -Namespace root\Microsoft\Windows\Storage -Class MSFT_D
         Partitions = $partitions
     }
 })
-[Console]::Out.Write((ConvertTo-Json -InputObject @($disks) -Depth 7 -Compress))
+Write-DsDisks $disks
 """
 
 
@@ -236,8 +273,90 @@ def _clean_powershell_error(text: str) -> str:
             .replace("_x000A_", "\n")
             .replace("_x0009_", "\t")
         )
+        value = re.sub(r"_x([0-9A-Fa-f]{4})_", lambda match: chr(int(match.group(1), 16)), value)
         cleaned.append(value)
     return "".join(cleaned).strip()
+
+
+def _unescape_ps_field(value: str) -> str:
+    return re.sub(
+        r"\\([\\trn])",
+        lambda match: {"\\": "\\", "t": "\t", "r": "\r", "n": "\n"}[match.group(1)],
+        value,
+    )
+
+
+def _parse_bool(value: str) -> bool:
+    return value.strip().casefold() in {"true", "1", "yes"}
+
+
+def _parse_powershell_output(text: str) -> list[dict[str, Any]]:
+    disks: dict[int, dict[str, Any]] = {}
+    partitions: dict[tuple[int, int], dict[str, Any]] = {}
+    mounts: dict[tuple[int, int], list[str]] = {}
+    for raw_line in text.splitlines():
+        if not raw_line:
+            continue
+        kind, *raw_fields = raw_line.split("\t")
+        fields = [_unescape_ps_field(field) for field in raw_fields]
+        if kind == "DISK" and len(fields) >= 13:
+            try:
+                number = int(fields[0])
+                disk = {
+                    "Number": number,
+                    "Size": int(fields[1]),
+                    "LogicalSectorSize": int(fields[2]),
+                    "PhysicalSectorSize": int(fields[3]),
+                    "FriendlyName": fields[4],
+                    "SerialNumber": fields[5],
+                    "UniqueId": fields[6],
+                    "BusType": fields[7],
+                    "PartitionStyle": fields[8],
+                    "IsReadOnly": _parse_bool(fields[9]),
+                    "IsOffline": _parse_bool(fields[10]),
+                    "IsBoot": _parse_bool(fields[11]),
+                    "IsSystem": _parse_bool(fields[12]),
+                    "Partitions": [],
+                }
+            except ValueError as exc:
+                raise DiskStreamError(f"Windows вернула некорректные сведения о диске: {exc}") from exc
+            disks[number] = disk
+        elif kind == "PART" and len(fields) >= 9:
+            try:
+                disk_number = int(fields[0])
+                part_number = int(fields[1])
+                partition = {
+                    "Number": part_number,
+                    "Offset": int(fields[2]),
+                    "Size": int(fields[3]),
+                    "Type": fields[4],
+                    "GptType": fields[5],
+                    "FileSystem": fields[6],
+                    "Label": fields[7],
+                    "VolumePath": fields[8],
+                    "Mountpoints": [],
+                }
+            except ValueError as exc:
+                raise DiskStreamError(f"Windows вернула некорректные сведения о разделе: {exc}") from exc
+            partitions[(disk_number, part_number)] = partition
+            mounts[(disk_number, part_number)] = []
+        elif kind == "MNT" and len(fields) >= 3:
+            try:
+                key = (int(fields[0]), int(fields[1]))
+            except ValueError:
+                continue
+            mounts.setdefault(key, []).append(fields[2])
+    for key, mountpoints in mounts.items():
+        if key in partitions:
+            partitions[key]["Mountpoints"] = mountpoints
+    for (disk_number, _part_number), partition in partitions.items():
+        if disk_number in disks:
+            disks[disk_number]["Partitions"].append(partition)
+    result = []
+    for disk in sorted(disks.values(), key=lambda item: item["Number"]):
+        disk["Partitions"].sort(key=lambda item: item["Number"])
+        result.append(disk)
+    return result
 
 
 def _run_powershell_script(script: str) -> list[dict[str, Any]]:
@@ -271,14 +390,9 @@ def _run_powershell_script(script: str) -> list[dict[str, Any]]:
             details or "PowerShell не смог получить сведения о дисках. Проверь доступность модуля Storage."
         )
     try:
-        payload = json.loads(result.stdout or "[]")
-    except json.JSONDecodeError as exc:
-        raise DiskStreamError(f"Windows вернула некорректный список дисков: {exc}") from exc
-    if isinstance(payload, dict):
-        payload = [payload]
-    if not isinstance(payload, list):
-        raise DiskStreamError("PowerShell вернул неожиданный формат списка дисков.")
-    return payload
+        return _parse_powershell_output(result.stdout or "")
+    except DiskStreamError:
+        raise
 
 
 def _powershell_payload() -> list[dict[str, Any]]:
