@@ -9,6 +9,8 @@ from tempfile import NamedTemporaryFile
 
 from .i18n import LANGUAGES, tr
 
+THEMES = ("neon", "christmas", "new-year")
+
 
 def settings_path() -> Path:
     compiled = globals().get("__compiled__")
@@ -27,6 +29,7 @@ class Settings:
     persistent: bool = False
     windows_tools_folder: str = ""
     language: str = "ru"
+    theme: str = "neon"
 
     def __post_init__(self):
         if self.xz_folder in {".", ".."} or self.xz_folder.endswith((" ", ".")) or any(
@@ -52,11 +55,13 @@ class Settings:
         if not config.has_section("DiskStream"):
             return cls()
         language = config.get("DiskStream", "language", fallback="ru")
+        theme = config.get("DiskStream", "theme", fallback="neon")
         return cls(
             config.get("DiskStream", "xz_folder", fallback=""),
             persistent=True,
             windows_tools_folder=config.get("DiskStream", "windows_tools_folder", fallback=""),
             language=language if language in LANGUAGES else "ru",
+            theme=theme if theme in THEMES else "neon",
         )
 
     def save(self, path: Path, previous: "Settings") -> None:
@@ -69,6 +74,8 @@ class Settings:
             raise ValueError(tr("Файл {0} уже существует. DiskStream не будет его перезаписывать.", path))
         config = configparser.ConfigParser(interpolation=None)
         config.add_section("DiskStream")
+        if self.theme != "neon":
+            config["DiskStream"]["theme"] = self.theme
         if self.language != "ru":
             config["DiskStream"]["language"] = self.language
         if self.xz_folder:

@@ -64,6 +64,8 @@ Place [RawWrite `dd.exe` 0.6 beta 3](https://reboottools.com/programs/dd-for-win
 
 The default language is Russian. For a permanent change, select **⚙ → Language after restart → English**, save settings to `DiskStream.ini` and restart. For a single session, including when the program directory is read-only, use `--lang en` or `--lang ru`. Some system, remote and privileged helper diagnostics may still appear in Russian.
 
+Choose **⚙ → Theme** for Neon (default), Christmas lights or New Year snowflakes. Press **OK** to apply immediately. In the Linux terminal, press **F5** to cycle themes. The selection lasts until exit unless saving to `DiskStream.ini` is enabled. Try **F1** for a seasonal greeting.
+
 ## Create your first image
 
 1. Press **F2 · Read**. Choose a disk under **From**. Under **To**, choose a directory on a **different physical disk** and enter an `.img.xz` name.

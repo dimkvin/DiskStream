@@ -66,6 +66,7 @@ from .worker import OperationSpec, OperationWorker
 from .privileged import PrivilegedClient
 from .remote_linux import LinuxSSHSource, UnknownHostKeyError
 from .settings import Settings, settings_path
+from .holidays import PALETTES, greeting, ribbon, stylesheet, theme_names
 from .windows_tools import dd_version, external_dd, xz_version
 
 
@@ -210,15 +211,16 @@ class FormSection(QFrame):
 
     def set_status(self, status: str) -> None:
         status = status if status in self.STATUS_COLORS else "neutral"
+        self.status = status
         color = self.STATUS_COLORS[status]
         self.glow.setColor(QColor(color))
         border = "#ff557a" if status == "invalid" else "#334873"
-        self.setStyleSheet(
+        self.setStyleSheet(stylesheet(
             "QFrame#primarySection {"
             f"border: 1px solid {border};"
             "border-radius: 0; background: #090e20;"
-            "}"
-        )
+            "}", self.property("theme") or "neon"
+        ))
         self.header.setStyleSheet(
             f"color: {color}; background: transparent; border: 0; "
             "padding: 3px 0; font-size: 19px; font-weight: 700;"
@@ -255,11 +257,17 @@ class FramelessTitleBar(QWidget):
         mark.setStyleSheet("QToolButton { border: 0; padding: 0; background: transparent; }"
                            "QToolButton:hover, QToolButton:focus { border: 1px solid #38f3dc; border-radius: 9px; }")
         layout.addWidget(mark)
-        title = QLabel(WINDOW_TITLE)
+        self.title = title = QLabel(WINDOW_TITLE)
         title.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        title.setMinimumWidth(150)
-        title.setStyleSheet("font-size: 23px; font-weight: 700; background: transparent;")
-        layout.addWidget(title)
+        identity = QVBoxLayout()
+        identity.setSpacing(0)
+        identity.addWidget(title)
+        self.ribbon = QLabel()
+        self.ribbon.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.ribbon.setFixedSize(180, 14)
+        self.ribbon.hide()
+        identity.addWidget(self.ribbon)
+        layout.addLayout(identity)
 
         self.info_panel = QFrame(self)
         self.info_panel.setObjectName("headerInfoPanel")
@@ -1555,7 +1563,7 @@ class MainWindow(QMainWindow):
         dialog = QDialog(self)
         dialog.setWindowTitle(tr("О программе"))
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        dialog.setStyleSheet("QDialog { background: #090e20; } QLabel { color: #dfeaff; }")
+        dialog.setStyleSheet(stylesheet("QDialog { background: #090e20; } QLabel { color: #dfeaff; }", self.settings.theme))
         layout = QVBoxLayout(dialog)
         layout.setContentsMargins(40, 24, 40, 24)
         layout.setSpacing(14)
@@ -1571,6 +1579,10 @@ class MainWindow(QMainWindow):
         pixmap.setDevicePixelRatio(2)
         mark.setPixmap(pixmap)
         layout.addWidget(mark, alignment=Qt.AlignmentFlag.AlignCenter)
+        if message := greeting(self.settings.theme):
+            wishes = QLabel(message)
+            wishes.setStyleSheet("color: #ffd67b; font-weight: bold;")
+            layout.addWidget(wishes, alignment=Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(QLabel("© 2026 dimkvin · MIT"), alignment=Qt.AlignmentFlag.AlignCenter)
         close = QPushButton(tr("Закрыть"))
         close.clicked.connect(dialog.accept)
@@ -1592,6 +1604,14 @@ class MainWindow(QMainWindow):
         language.setCurrentIndex(language.findData(self.settings.language))
         layout.addWidget(QLabel(tr("Язык после перезапуска / Language after restart")))
         layout.addWidget(language)
+        theme = FormComboBox()
+        theme.setObjectName("themePicker")
+        theme.setAccessibleName(tr("Оформление"))
+        for code, name in theme_names().items():
+            theme.addItem(name, code)
+        theme.setCurrentIndex(theme.findData(self.settings.theme))
+        layout.addWidget(QLabel(tr("Оформление")))
+        layout.addWidget(theme)
         def reset_language(checked):
             if not checked:
                 language.setCurrentIndex(language.findData("ru"))
@@ -1611,15 +1631,21 @@ class MainWindow(QMainWindow):
                 else:
                     updated = tool_settings(save.isChecked())
                     updated.xz_path(self.settings_file.parent)
-                updated = replace(updated, language=language.currentData())
+                updated = replace(updated, language=language.currentData(), theme=theme.currentData())
                 if updated != self.settings:
                     updated.save(self.settings_file, self.settings)
             except (DiskStreamError, OSError, ValueError) as exc:
                 QMessageBox.warning(dialog, tr("Настройки не сохранены"), str(exc))
                 return
+            changed_theme = updated.theme != self.settings.theme
+            changed_tools = (updated.xz_folder != self.settings.xz_folder or
+                             updated.windows_tools_folder != self.settings.windows_tools_folder)
             self.settings = updated
             dialog.accept()
-            self._image_selected()
+            if changed_theme:
+                self._apply_styles()
+            if changed_tools or not changed_theme:
+                self._image_selected()
 
         buttons.accepted.connect(apply_settings)
         dialog.exec()
@@ -1901,7 +1927,27 @@ class MainWindow(QMainWindow):
                 selection-background-color: #245c86; border: 1px solid #536577;
             }
         """
+        theme = self.settings.theme
+        window_style = stylesheet(window_style, theme)
+        input_style = stylesheet(input_style, theme)
         self.setStyleSheet(window_style + input_style)
+        for section in self.findChildren(FormSection):
+            section.setProperty("theme", theme)
+            section.set_status(section.status)
+        bar = self.title_bar
+        bar.ribbon.setVisible(theme != "neon")
+        tint = ""
+        if theme != "neon":
+            tint = f"color: {PALETTES[theme].focus};"
+            pixmap = QPixmap(360, 28)
+            pixmap.fill(Qt.GlobalColor.transparent)
+            with QPainter(pixmap) as painter:
+                QSvgRenderer(ribbon(theme)).render(painter)
+            pixmap.setDevicePixelRatio(2)
+            bar.ribbon.setPixmap(pixmap)
+        bar.title.setStyleSheet("font-size: 23px; font-weight: 700; background: transparent;" + tint)
+        bar.title.ensurePolished()
+        bar.title.setMinimumWidth(bar.title.sizeHint().width())
         input_widgets = (
             *self.findChildren(QLineEdit),
             *self.findChildren(QComboBox),

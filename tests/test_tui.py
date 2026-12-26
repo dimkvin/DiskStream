@@ -55,6 +55,21 @@ def test_terminal_route_and_password(monkeypatch, tmp_path):
         window.close()
 
 
+def test_terminal_theme_is_session_only_without_ini(monkeypatch, tmp_path):
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    monkeypatch.setattr(tui.curses, "has_colors", lambda: False)
+    ini = tmp_path / "DiskStream.ini"
+    monkeypatch.setattr(app, "settings_path", lambda: ini)
+    monkeypatch.setattr(app, "enumerate_disks", lambda **kwargs: [])
+    qt = app.QApplication.instance() or app.QApplication([])
+    window = app.MainWindow()
+    screen = Screen([tui.curses.KEY_F5, tui.curses.KEY_F5, "q"])
+    assert tui.Terminal(screen).loop(window) == 0
+    assert window.settings.theme == "new-year"
+    assert "❄" in "".join(screen.text)
+    assert not ini.exists()
+
+
 def test_terminal_partition_faces_and_write_range_are_separate(monkeypatch):
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
     monkeypatch.setattr(tui.curses, "has_colors", lambda: False)

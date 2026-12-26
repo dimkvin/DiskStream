@@ -76,6 +76,8 @@ py -3 -m venv .venv
 
 По умолчанию интерфейс русский. В **⚙ → Язык после перезапуска** выбери English, сохрани `DiskStream.ini` и перезапусти приложение. Если каталог недоступен для записи, укажи язык при запуске.
 
+В **⚙ → Оформление** доступны «Неон» (по умолчанию), «Рождество» с гирляндой и «Новый год» со снежинками. Нажми **ОК**, чтобы сменить тему без перезапуска. В терминале Linux темы переключаются по **F5**. Без сохранения в `DiskStream.ini` выбор действует до выхода. В праздничных темах загляни в **F1**.
+
 *Russian is the default. Choose English under ⚙ → Language after restart, save and reopen the app. Use `--lang en` or `--lang ru` for one session. Some system and helper diagnostics may remain in Russian.*
 
 ```bash

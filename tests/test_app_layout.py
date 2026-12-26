@@ -9,6 +9,38 @@ from diskstream import app
 from diskstream.core import Disk, Partition
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Linux settings dialog")
+def test_holiday_theme_switch_keeps_disk_selection(monkeypatch, tmp_path):
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    qt = QApplication.instance() or QApplication([])
+    ini = tmp_path / "DiskStream.ini"
+    monkeypatch.setattr(app, "settings_path", lambda: ini)
+    monkeypatch.setattr(app, "enumerate_disks", lambda **kwargs: [])
+    window = app.MainWindow()
+    window.show()
+    scans = []
+    monkeypatch.setattr(window, "_image_selected", lambda: scans.append(True))
+    try:
+        for theme in ("christmas", "new-year", "neon"):
+            def submit():
+                dialog = qt.activeModalWidget()
+                picker = dialog.findChild(app.FormComboBox, "themePicker")
+                picker.setCurrentIndex(picker.findData(theme))
+                dialog.findChild(QCheckBox).setChecked(True)
+                dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Ok).click()
+
+            QTimer.singleShot(0, submit)
+            window._open_settings()
+            assert window.settings.theme == app.Settings.load(ini).theme == theme
+            assert window.title_bar.ribbon.isVisible() == (theme != "neon")
+            assert "#ff63ce" in window.styleSheet()
+        assert not scans
+        ini.write_text("[DiskStream]\ntheme = unknown\n", encoding="utf-8")
+        assert app.Settings.load(ini).theme == "neon"
+    finally:
+        window.close()
+
+
 @pytest.mark.skipif(os.name == "nt", reason="Linux system tools")
 def test_linux_ignores_saved_tool_paths(monkeypatch, tmp_path):
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")

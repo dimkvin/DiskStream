@@ -2,11 +2,14 @@
 
 import curses
 import textwrap
+from dataclasses import replace
 
 from PySide6.QtWidgets import QApplication, QCheckBox, QComboBox, QLineEdit, QMessageBox
 
 from .i18n import tr
 from .app import MainWindow, WINDOW_TITLE
+from .holidays import greeting, theme_names
+from .settings import THEMES
 
 
 def _plain(text):
@@ -17,10 +20,10 @@ class Terminal:
     def __init__(self, screen):
         self.screen = screen
         self.focus = 0
-        self.colors = [0, curses.A_BOLD, curses.A_BOLD, curses.A_REVERSE, curses.A_BOLD]
+        self.colors = [0, curses.A_BOLD, curses.A_BOLD, curses.A_REVERSE, curses.A_BOLD, curses.A_BOLD]
         if curses.has_colors():
             for index, color in enumerate((curses.COLOR_CYAN, curses.COLOR_MAGENTA,
-                                           curses.COLOR_GREEN, curses.COLOR_RED), 1):
+                                           curses.COLOR_GREEN, curses.COLOR_RED, curses.COLOR_YELLOW), 1):
                 curses.init_pair(index, color, curses.COLOR_BLACK)
                 self.colors[index] = curses.color_pair(index) | curses.A_BOLD
 
@@ -203,13 +206,22 @@ class Terminal:
         items = left + right + controls
         self.focus %= len(items)
         reading = w.read_button.isChecked()
-        self.put(0, 1, WINDOW_TITLE, 1)
+        theme = w.settings.theme
+        accent = {"neon": 1, "christmas": 5, "new-year": 1}[theme]
+        self.put(0, 1, WINDOW_TITLE, accent)
+        self.put(0, 54, tr("[F5] Тема") + ": " + theme_names()[theme], accent)
+        if theme != "neon":
+            pattern = "─●──◆──●──★─" if theme == "christmas" else "· ✧  ❄  ✦  "
+            colors = (3, 5, 2, 5) if theme == "christmas" else (1, 2, 1, 5)
+            for i, x in enumerate(range(1, width - 1, len(pattern))):
+                self.put(1, x, pattern, colors[i % 4])
         self.put(0, 25, tr("[F2] Чтение"), 1, active=reading)
         self.put(0, 40, tr("[F3] Запись"), 2, active=not reading)
         half = width // 2
-        self.put(2, 1, tr("ОТКУДА · ") + (tr("ДИСК") if reading else tr("ОБРАЗ")), 3)
+        heading = 3 if theme != "new-year" else 5
+        self.put(2, 1, tr("ОТКУДА · ") + (tr("ДИСК") if reading else tr("ОБРАЗ")), heading)
         self.put(2, half - 2, "──→", 1)
-        self.put(2, half + 2, tr("КУДА · ") + (tr("ОБРАЗ") if reading else tr("ДИСК")), 3)
+        self.put(2, half + 2, tr("КУДА · ") + (tr("ОБРАЗ") if reading else tr("ДИСК")), heading)
         row = 4 + max(len(left), len(right))
         index = 0
         for group, y, x in ((left, 3, 1), (right, 3, half + 2), (controls, row + 4, 1)):
@@ -261,9 +273,17 @@ class Terminal:
                             " █▀  ██ ████▄\n"
                             "  ▄███▀ ██ ▀██\n"
                             "  ▀▀    ██    ▀\n"
-                            "        ▀\n\n© 2026 dimkvin · MIT")
+                            "        ▀\n\n© 2026 dimkvin · MIT\n" + greeting(w.settings.theme))
             elif key == curses.KEY_F4:
                 self.notice(tr("Журнал"), w.log.toPlainText() or tr("Нет сообщений"))
+            elif key == curses.KEY_F5:
+                theme = THEMES[(THEMES.index(w.settings.theme) + 1) % len(THEMES)]
+                updated = replace(w.settings, theme=theme)
+                try:
+                    updated.save(w.settings_file, w.settings)
+                except (OSError, ValueError) as exc:
+                    self.notice(tr("Настройки не сохранены"), str(exc))
+                w.settings = updated
             elif item is None:
                 continue
             elif key in (curses.KEY_F2, curses.KEY_F3):
