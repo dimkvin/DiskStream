@@ -20,12 +20,12 @@ DiskStream streams a physical disk or a range of logical sectors directly into a
 
 ## Installation
 
-For automatic environment setup, install the OS tools listed below and use [pyencase](https://github.com/dimkvin/pyencase). The launcher needs Python 3.8+ and prepares the project environment via uv.
+For automatic environment setup, install the OS tools listed below and use [Puskra](https://github.com/dimkvin/puskra). The launcher needs Python 3.8+ and prepares the project environment via uv.
 
 ```bash
 git clone --recurse-submodules https://github.com/dimkvin/DiskStream.git
 cd DiskStream
-python3 -m tools.pyencase run -- --lang en
+python3 -m tools.puskra run -- --lang en
 ```
 
 For an existing checkout initialize the submodule with `git submodule update --init --recursive`. On Windows use `py -3` instead of `python3`. For the Linux terminal add `--tui` after `--`.
@@ -125,24 +125,24 @@ Run the Linux tests from the project root:
 QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q
 ```
 
-Build on the target OS and architecture with Python 3.11+. On Windows first place the tools described above in `vendor_tools/`. Initialize the [pyencase](https://github.com/dimkvin/pyencase) submodule and check the environment:
+Build on the target OS and architecture with Python 3.11+. On Windows first place the tools described above in `vendor_tools/`. Initialize the [Puskra](https://github.com/dimkvin/puskra) submodule and check the environment:
 
 ```bash
 git submodule update --init --recursive
-python -m tools.pyencase doctor
+python -m tools.puskra doctor
 ```
 
 Choose a build command:
 
 ```bash
-python -m tools.pyencase build                 # standalone
-python -m tools.pyencase make                  # standalone and installer
-python -m tools.pyencase make_nuitka_onefile   # portable
+python -m tools.puskra build                 # standalone
+python -m tools.puskra make                  # standalone and installer
+python -m tools.puskra make_nuitka_onefile   # portable
 ```
 
 Copy the entire `output/portable/` directory when moving a portable build. Linux system tools remain external. See [pyproject.toml](pyproject.toml) for configuration and [SPEC.md](SPEC.md) for the detailed Russian specification.
 
-Running `make` at the repository root selects portable builds on Linux and Windows. On macOS it runs `python3 -m tools.pyencase make` for experimental `.app` and `.dmg` packaging with Xcode Command Line Tools. Local physical disk operations on macOS are currently unsupported.
+Running `make` at the repository root selects portable builds on Linux and Windows. On macOS it runs `python3 -m tools.puskra make` for experimental `.app` and `.dmg` packaging with Xcode Command Line Tools. Local physical disk operations on macOS are currently unsupported.
 
 ## Contributing and license
 

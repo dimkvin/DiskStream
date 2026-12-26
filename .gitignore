@@ -5,7 +5,7 @@ __pycache__/
 .coverage
 .ruff_cache/
 
-# Nuitka / pyencase output
+# Nuitka / puskra output
 /bin/exe/*
 !/bin/exe/.gitkeep
 /output/

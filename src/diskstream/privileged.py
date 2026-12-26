@@ -115,7 +115,7 @@ class PrivilegedClient:
         if not helper_script.is_file():
             raise DiskStreamError(
                 "Не найден tools/diskstream-privileged.py. Запускай DiskStream из корня репозитория "
-                "или собери standalone-версию через pyencase."
+                "или собери standalone-версию через puskra."
             )
         return [str(executable), str(helper_script)]
 

@@ -35,17 +35,17 @@ packages = ["src/diskstream"]
 "tools/diskstream-windows.py" = "diskstream/_launchers/diskstream-windows.py"
 
 [tool.uv.workspace]
-# pyencase подключается как git-сабмодуль в ./tools/pyencase.
-members = ["tools/pyencase"]
+# puskra подключается как git-сабмодуль в ./tools/puskra.
+members = ["tools/puskra"]
 
-[tool.pyencase]
+[tool.puskra]
 homename = "DiskStream"
 display_name = "DiskStream"
 src_path = "src"
 icon = "resources/diskstream.ico"
 output_dir = "output"
 
-[tool.pyencase.nuitka]
+[tool.puskra.nuitka]
 # Nuitka запускает пакетный __main__.py с корректным __package__, как `python -m diskstream`.
 python_flags = ["-m"]
 plugins = ["pyside6"]
@@ -55,7 +55,7 @@ lto = "no"
 onefile_binary_dirs = { "vendor_tools" = "DiskStreamTools" }
 qt_translations = ["qtbase_ru"]
 
-[tool.pyencase.installer]
+[tool.puskra.installer]
 wizard_image = "resources/wizard.bmp"
 vendor_org = "DiskStream"
 # Утилиты, которые приложение вызывает из PATH. В .deb они попадут в Depends,
@@ -68,7 +68,7 @@ depends = [
     "pkexec",
     "cifs-utils",
 ]
-# pyencase копирует vendor_tools в каталог рядом с собранным приложением.
+# puskra копирует vendor_tools в каталог рядом с собранным приложением.
 vendor_data_dirs = ["vendor_tools"]
 vendor_exclude = ["README.md", ".gitkeep"]
 

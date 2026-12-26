@@ -29,21 +29,21 @@ def test_wheel_includes_both_helper_launchers():
 def test_default_make_selects_native_build(system, command):
     result = subprocess.run(["make", "-n", f"UNAME_S={system}"], cwd=ROOT,
                             text=True, capture_output=True, check=True)
-    assert result.stdout.strip() == f"python3 -m tools.pyencase {command}"
+    assert result.stdout.strip() == f"python3 -m tools.puskra {command}"
 
 
-def test_pyencase_uses_package_mode_and_pyside6_plugin_for_nuitka():
+def test_puskra_uses_package_mode_and_pyside6_plugin_for_nuitka():
     config = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    nuitka = config["tool"]["pyencase"]["nuitka"]
+    nuitka = config["tool"]["puskra"]["nuitka"]
 
     assert nuitka["python_flags"] == ["-m"]
     assert nuitka["plugins"] == ["pyside6"]
     assert "qtbase_ru" in nuitka["qt_translations"]
 
 
-def test_windows_vendor_tools_are_included_by_pyencase_installer():
+def test_windows_vendor_tools_are_included_by_puskra_installer():
     config = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    installer = config["tool"]["pyencase"]["installer"]
+    installer = config["tool"]["puskra"]["installer"]
 
     assert installer["vendor_data_dirs"] == ["vendor_tools"]
     assert set(installer["vendor_exclude"]) == {"README.md", ".gitkeep"}
@@ -59,6 +59,6 @@ def test_windows_vendor_instructions_name_dd_and_current_xz():
 
 def test_readme_documents_portable_onefile_build():
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    assert "python -m tools.pyencase make_nuitka_onefile" in readme
+    assert "python -m tools.puskra make_nuitka_onefile" in readme
     assert "output/portable/" in readme
     assert "На флешку нужно копировать весь каталог" in readme

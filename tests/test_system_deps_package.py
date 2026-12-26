@@ -11,11 +11,11 @@ assert SPEC and SPEC.loader
 SPEC.loader.exec_module(module)
 
 
-def test_metapackage_depends_match_pyencase_installer_config():
+def test_metapackage_depends_match_puskra_installer_config():
     config = module.load_project_config()
     control = module.render_control(config)
 
-    expected = ", ".join(config["tool"]["pyencase"]["installer"]["depends"])
+    expected = ", ".join(config["tool"]["puskra"]["installer"]["depends"])
     assert f"Depends: {expected}\n" in control
     assert "Package: diskstream-system-deps\n" in control
     assert "Architecture: all\n" in control

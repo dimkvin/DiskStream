@@ -182,16 +182,16 @@ Loop-устройства по умолчанию скрыты. Отдельна
 
 ## 8. Сборка, зависимости и платформы
 
-- Python-зависимости проекта управляются `pyencase` через `.venv`; разработчик запускает DiskStream из исходников через VSCodium.
-- `pyencase make` собирает Nuitka standalone и системный установщик в `output/`.
-- `pyencase make_nuitka_onefile` собирает portable onefile в `output/portable/`: один бинарник DiskStream плюс каталоги `vendor_data_dirs` рядом с ним. На USB копируется весь `portable/`.
+- Python-зависимости проекта управляются `puskra` через `.venv`; разработчик запускает DiskStream из исходников через VSCodium.
+- `puskra make` собирает Nuitka standalone и системный установщик в `output/`.
+- `puskra make_nuitka_onefile` собирает portable onefile в `output/portable/`: один бинарник DiskStream плюс каталоги `vendor_data_dirs` рядом с ним. На USB копируется весь `portable/`.
 - Onefile упаковывает Python/PySide6, но не системные команды, системные библиотеки ОС или Polkit. Linux-сборка должна запускаться на совместимом Linux с нужными системными утилитами; сборка выполняется отдельно на каждой целевой ОС/архитектуре.
-- Папка `vendor_tools/` предназначена для внешних Windows EXE/DLL и игнорируется Git. `pyencase` копирует её содержимое рядом с приложением через `vendor_data_dirs`, в том числе в portable onefile-каталог.
+- Папка `vendor_tools/` предназначена для внешних Windows EXE/DLL и игнорируется Git. `puskra` копирует её содержимое рядом с приложением через `vendor_data_dirs`, в том числе в portable onefile-каталог.
 - OpenSSH Client в Windows должен быть установлен системно; `ssh.exe` не поставляется в `vendor_tools`. Если клиент не найден, приложение показывает предупреждение при запуске.
 - Windows backend перечисляет диски через встроенный PowerShell Storage API (`Get-Disk`, `Get-Partition`, `Get-Volume`). Чтение/запись выполняет отдельный UAC-помощник с `dd.exe`; поток XZ и хранилище остаются в пользовательском GUI-процессе.
 - Перед записью Windows-помощник блокирует и размонтирует тома целевого диска через `FSCTL_LOCK_VOLUME`/`FSCTL_DISMOUNT_VOLUME`; если том занят или является системным/содержит файл подкачки, запись отклоняется.
 - Запись на динамические диски LDM и виртуальные диски Storage Spaces запрещена: они могут использовать экстенты нескольких физических накопителей.
-- Windows-утилиты `dd.exe`, `xz.exe` и необходимые DLL находятся в `vendor_tools/`, копируются pyencase рядом с приложением; системный OpenSSH Client остаётся внешней зависимостью.
+- Windows-утилиты `dd.exe`, `xz.exe` и необходимые DLL находятся в `vendor_tools/`, копируются puskra рядом с приложением; системный OpenSSH Client остаётся внешней зависимостью.
 - Пустой Debian metapackage содержит только `DEBIAN/control`; его `Depends` совпадает с системными зависимостями Linux из `pyproject.toml`.
 
 ## 9. Что не входит в текущую версию

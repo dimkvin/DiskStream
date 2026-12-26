@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Собрать пустой Debian metapackage с системными зависимостями DiskStream.
 
-Зависимости читаются из [tool.pyencase.installer].depends, чтобы метапакет для
+Зависимости читаются из [tool.puskra.installer].depends, чтобы метапакет для
 разработчика и Depends рабочего приложения не расходились.
 """
 
@@ -26,7 +26,7 @@ def load_project_config() -> dict:
 
 def render_control(config: dict) -> str:
     project = config["project"]
-    installer = config["tool"]["pyencase"]["installer"]
+    installer = config["tool"]["puskra"]["installer"]
     optional = config.get("tool", {}).get("diskstream", {}).get("system_deps", {})
 
     package = f"{project['name'].replace('_', '-')}-system-deps"
@@ -34,7 +34,7 @@ def render_control(config: dict) -> str:
     depends = installer.get("depends", [])
     recommends = optional.get("recommends", [])
     if not depends:
-        raise ValueError("[tool.pyencase.installer].depends пуст: metapackage нечего устанавливать")
+        raise ValueError("[tool.puskra.installer].depends пуст: metapackage нечего устанавливать")
 
     authors = project.get("authors", [])
     maintainer = authors[0].get("name", "DiskStream contributors") if authors else "DiskStream contributors"

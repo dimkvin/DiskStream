@@ -97,7 +97,7 @@ def resolve_command(command: str) -> str | None:
     """Resolve a system command first, then a project/app-local tool.
 
     Windows payload tools live in ./vendor_tools and are copied beside the
-    application by pyencase. In development the same folder is read from the
+    application by puskra. In development the same folder is read from the
     repository root. SSH deliberately remains a system dependency.
     """
     from shutil import which

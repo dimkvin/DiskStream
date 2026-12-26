@@ -30,17 +30,17 @@ DiskStream читает физический диск или выбранный 
 
 Для запуска из исходников выбери один из двух вариантов. В обоих случаях PySide6 и Paramiko установятся в виртуальное окружение.
 
-*Choose automatic setup with pyencase or manual installation with Python 3.11+ and pip. [Full instructions in English](README.en.md).*
+*Choose automatic setup with puskra or manual installation with Python 3.11+ and pip. [Full instructions in English](README.en.md).*
 
-**Быстрый вариант с [pyencase](https://github.com/dimkvin/pyencase)** — Git и Python 3.8+ для загрузчика. Он сам подготовит `.venv` через `uv`. Системные зависимости для своей ОС установи по инструкции ниже. Для обычного запуска через `pip` пропусти этот блок.
+**Быстрый вариант с [Puskra](https://github.com/dimkvin/puskra)** — Git и Python 3.8+ для загрузчика. Он сам подготовит `.venv` через `uv`. Системные зависимости для своей ОС установи по инструкции ниже. Для обычного запуска через `pip` пропусти этот блок.
 
 ```bash
 git clone --recurse-submodules https://github.com/dimkvin/DiskStream.git
 cd DiskStream
-python3 -m tools.pyencase run
+python3 -m tools.puskra run
 ```
 
-Если проект уже клонирован, выполни `git submodule update --init --recursive` в его корне. Для терминала Linux: `python3 -m tools.pyencase run -- --tui`. В Windows вместо `python3` можно использовать `py -3`.
+Если проект уже клонирован, выполни `git submodule update --init --recursive` в его корне. Для терминала Linux: `python3 -m tools.puskra run -- --tui`. В Windows вместо `python3` можно использовать `py -3`.
 
 **Вариант с pip / Manual installation:** нужны Git и Python 3.11+ с `venv` и `pip`.
 
@@ -141,19 +141,19 @@ py -3 -m venv .venv
 QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q
 ```
 
-Для сборки инициализируй уже подключённый подмодуль [pyencase](https://github.com/dimkvin/pyencase). Выполняй команды на целевой ОС и архитектуре с Python 3.11+. Для Windows сначала подготовь [vendor_tools](vendor_tools/README.md).
+Для сборки инициализируй уже подключённый подмодуль [Puskra](https://github.com/dimkvin/puskra). Выполняй команды на целевой ОС и архитектуре с Python 3.11+. Для Windows сначала подготовь [vendor_tools](vendor_tools/README.md).
 
 ```bash
 git submodule update --init --recursive
-python -m tools.pyencase doctor
-python -m tools.pyencase build
-python -m tools.pyencase make
-python -m tools.pyencase make_nuitka_onefile
+python -m tools.puskra doctor
+python -m tools.puskra build
+python -m tools.puskra make
+python -m tools.puskra make_nuitka_onefile
 ```
 
 `build` создаёт standalone, `make` — сборку и установщик, `make_nuitka_onefile` — вариант в `output/portable/`. На флешку нужно копировать весь каталог `output/portable/`. Системные утилиты Linux устанавливаются отдельно. Конфигурация: [pyproject.toml](pyproject.toml). Подробнее: [спецификация](SPEC.md) · [Windows](docs/windows-backend.md) · [пакет зависимостей Debian](packaging/system-deps/README.md).
 
-Команда `make` в корне репозитория выбирает portable на Linux и Windows. На macOS она запускает `python3 -m tools.pyencase make` для экспериментальной сборки `.app` и `.dmg` с Xcode Command Line Tools. Операции с локальными физическими дисками macOS пока не поддерживаются.
+Команда `make` в корне репозитория выбирает portable на Linux и Windows. На macOS она запускает `python3 -m tools.puskra make` для экспериментальной сборки `.app` и `.dmg` с Xcode Command Line Tools. Операции с локальными физическими дисками macOS пока не поддерживаются.
 
 ## Как помочь / Contributing
 
