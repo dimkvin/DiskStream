@@ -41,6 +41,13 @@ def test_english_window(monkeypatch, tmp_path):
     try:
         assert w.start_button.text() == "Create image"
         assert w.title_bar.settings_button.toolTip() == "Settings"
+        assert w.title_bar.about_button.toolTip() == "About (F1)"
+        w.title_bar.about_button.click()
+        dialog = w.findChild(app.QDialog)
+        assert dialog.windowTitle() == "About"
+        assert any(label.accessibleName() == "DK" and not label.pixmap().isNull()
+                   for label in dialog.findChildren(app.QLabel))
+        dialog.reject()
         assert "Backup GPT" in w.clone_gpt_checkbox.text()
     finally:
         w.close()

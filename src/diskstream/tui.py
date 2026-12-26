@@ -233,7 +233,7 @@ class Terminal:
         self.put(height - 4, 1, w.validation_notice.text() or status, 4 if w.validation_notice.text() else 0)
         self.put(height - 3, 1, tr("{0}%   Esc: остановить", w.progress.value()) if busy else
                  tr("[F9] {0}    [F6] Запросить права", w.start_button.text()), 3 if reading else 2)
-        self.put(height - 1, 1, tr("Tab / ↑↓: поле   Enter: изменить   F4: журнал   F10: выход"), 1)
+        self.put(height - 1, 1, tr("Tab / ↑↓: поле   Enter: изменить   F1: о программе   F4: журнал   F10: выход"), 1)
         return items[self.focus]
 
     def loop(self, w):
@@ -252,6 +252,16 @@ class Terminal:
                     continue
                 if w.close():
                     return 0
+            elif key == curses.KEY_F1:
+                self.notice(tr("О программе"), f"{WINDOW_TITLE}\n\n"
+                            "        ▄▄\n"
+                            "  ▄▄    ██    ▄\n"
+                            "   ▀██▄ ██ ▄██\n"
+                            " █▄  ██ ████▀\n"
+                            " █▀  ██ ████▄\n"
+                            "  ▄███▀ ██ ▀██\n"
+                            "  ▀▀    ██    ▀\n"
+                            "        ▀\n\n© 2026 dimkvin · MIT")
             elif key == curses.KEY_F4:
                 self.notice(tr("Журнал"), w.log.toPlainText() or tr("Нет сообщений"))
             elif item is None:

@@ -52,6 +52,7 @@ onefile_binary_dirs = { "vendor_tools" = "DiskStreamTools" }
 qt_translations = ["qtbase_ru"]
 
 [tool.pyencase.installer]
+wizard_image = "resources/wizard.bmp"
 vendor_org = "DiskStream"
 # Утилиты, которые приложение вызывает из PATH. В .deb они попадут в Depends,
 # но Nuitka/PySide6/Python будут поставляться внутри standalone-сборки.

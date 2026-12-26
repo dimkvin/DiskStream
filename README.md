@@ -158,3 +158,9 @@ python -m tools.pyencase make_nuitka_onefile
 *Issues and pull requests are welcome in Russian or English. Remove sensitive information before posting.*
 
 **Лицензия / License:** [MIT](LICENSE). Внешние инструменты и библиотеки распространяются на собственных условиях. *Third-party components retain their own licenses.*
+
+Версию и подпись автора можно увидеть по F1 в обоих интерфейсах или щелчком по логотипу в окне DiskStream.
+
+<p align="center">
+  <a href="https://github.com/dimkvin"><img src="resources/dk.svg" width="48" alt="Подпись автора · DK (@dimkvin)"></a>
+</p>

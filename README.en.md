@@ -145,3 +145,9 @@ Running `make` at the repository root selects portable builds on Linux and Windo
 We welcome [issues](https://github.com/dimkvin/DiskStream/issues), translations and pull requests in English or Russian. Include the OS, version, steps, expected result and actual behavior. Remove credentials, hostnames, usernames and serial numbers from logs. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 DiskStream is released under the [MIT License](LICENSE). Third-party libraries and utilities retain their own licenses.
+
+Press F1 in either interface or click the DiskStream logo in the desktop window to see the version and the author's signature.
+
+<p align="center">
+  <a href="https://github.com/dimkvin"><img src="resources/dk.svg" width="48" alt="Author’s signature · DK (@dimkvin)"></a>
+</p>

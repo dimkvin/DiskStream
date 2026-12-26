@@ -45,7 +45,7 @@ from PySide6.QtWidgets import (
 )
 
 from .i18n import LANGUAGES, set_language, tr
-from .logo import SVG
+from .logo import SIGNATURE, SVG
 from .core import (
     Disk,
     DiskStreamError,
@@ -240,14 +240,20 @@ class FramelessTitleBar(QWidget):
         layout.setContentsMargins(2, 0, 0, 0)
         layout.setSpacing(12)
 
-        mark = QLabel()
+        self.about_button = mark = QToolButton()
         pixmap = QPixmap(128, 128)
         pixmap.fill(Qt.GlobalColor.transparent)
         with QPainter(pixmap) as painter:
             QSvgRenderer(SVG).render(painter)
         window.setWindowIcon(QIcon(pixmap))
-        mark.setPixmap(pixmap.scaledToWidth(40, Qt.TransformationMode.SmoothTransformation))
-        mark.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        mark.setIcon(window.windowIcon())
+        mark.setIconSize(QSize(40, 40))
+        mark.setFixedSize(44, 44)
+        mark.setToolTip(tr("О программе") + " (F1)")
+        mark.setAccessibleName(tr("О программе"))
+        mark.setCursor(Qt.CursorShape.PointingHandCursor)
+        mark.setStyleSheet("QToolButton { border: 0; padding: 0; background: transparent; }"
+                           "QToolButton:hover, QToolButton:focus { border: 1px solid #38f3dc; border-radius: 9px; }")
         layout.addWidget(mark)
         title = QLabel(WINDOW_TITLE)
         title.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
@@ -1116,6 +1122,8 @@ class MainWindow(QMainWindow):
         root.setSpacing(8)
 
         self.title_bar = FramelessTitleBar(self)
+        self.title_bar.about_button.clicked.connect(self._open_about)
+        QShortcut("F1", self, activated=self.title_bar.about_button.click)
         self.title_bar.settings_button.clicked.connect(self._open_settings)
         root.addWidget(self.title_bar)
         self.privilege_status = self.title_bar.privilege_status
@@ -1540,6 +1548,34 @@ class MainWindow(QMainWindow):
         self._refresh_section_statuses()
         if settings_error:
             self._log(tr("Настройки не загружены: {0}", settings_error))
+
+    def _open_about(self):
+        if self.active_worker is not None:
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle(tr("О программе"))
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.setStyleSheet("QDialog { background: #090e20; } QLabel { color: #dfeaff; }")
+        layout = QVBoxLayout(dialog)
+        layout.setContentsMargins(40, 24, 40, 24)
+        layout.setSpacing(14)
+        title = QLabel(WINDOW_TITLE)
+        title.setStyleSheet("color: #38f3dc; font-size: 20px; font-weight: bold;")
+        layout.addWidget(title, alignment=Qt.AlignmentFlag.AlignCenter)
+        mark = QLabel()
+        mark.setAccessibleName("DK")
+        pixmap = QPixmap(144, 144)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        with QPainter(pixmap) as painter:
+            QSvgRenderer(SIGNATURE).render(painter)
+        pixmap.setDevicePixelRatio(2)
+        mark.setPixmap(pixmap)
+        layout.addWidget(mark, alignment=Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(QLabel("© 2026 dimkvin · MIT"), alignment=Qt.AlignmentFlag.AlignCenter)
+        close = QPushButton(tr("Закрыть"))
+        close.clicked.connect(dialog.accept)
+        layout.addWidget(close)
+        dialog.open()
 
     def _open_settings(self):
         if self.active_worker and self.active_worker.isRunning():
