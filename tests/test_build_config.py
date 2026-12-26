@@ -11,6 +11,15 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def test_wheel_includes_both_helper_launchers():
+    config = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    scripts = config["tool"]["hatch"]["build"]["targets"]["wheel"]["force-include"]
+    for platform in ("privileged", "windows"):
+        name = f"diskstream-{platform}.py"
+        assert (ROOT / "tools" / name).is_file()
+        assert scripts[f"tools/{name}"] == f"diskstream/_launchers/{name}"
+
+
 @pytest.mark.skipif(not shutil.which("make"), reason="make is not installed")
 @pytest.mark.parametrize("system, command", [
     ("Darwin", "make"),

@@ -168,6 +168,12 @@ class WindowsPrivilegedSession:
 
     def _helper_target(self) -> tuple[str, list[str], str]:
         compiled = globals().get("__compiled__")
+        # A wheel's diskstream.exe is a console script, not a Nuitka binary.
+        packaged = Path(__file__).resolve().parent / "_launchers" / "diskstream-windows.py"
+        if compiled is None and packaged.is_file():
+            executable = str(Path(getattr(sys, "_base_executable", None) or sys.executable).absolute())
+            arguments = ["-I", "-S", str(packaged), self._pipe_name, self._auth_key.hex(), str(os.getpid())]
+            return executable, arguments, str(packaged.parent)
         candidates = []
         if compiled is not None:
             candidates.append(getattr(compiled, "process_exe", None))

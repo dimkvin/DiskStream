@@ -107,6 +107,9 @@ class PrivilegedClient:
         # Скрипт сам добавит ./src в sys.path, поэтому очищенное окружение
         # pkexec не мешает.
         executable = Path(sys.executable).absolute()
+        packaged = Path(__file__).resolve().parent / "_launchers" / "diskstream-privileged.py"
+        if packaged.is_file():
+            return [str(executable), "-I", "-S", str(packaged)]
         project_root = Path(__file__).resolve().parents[2]
         helper_script = project_root / "tools" / "diskstream-privileged.py"
         if not helper_script.is_file():
@@ -191,9 +194,7 @@ class PrivilegedClient:
                 except subprocess.TimeoutExpired:
                     code = None
             with self._state_lock:
-                if self._state == "stopped":
-                    return
-                if not self._ready:
+                if self._state != "stopped" and not self._ready:
                     self._state = "failed"
                     if not self._error:
                         details = "\n".join(diagnostics)
@@ -201,7 +202,7 @@ class PrivilegedClient:
                             "Polkit не выдал права или привилегированный помощник завершился "
                             f"(код {code}). Проверь, что запрос аутентификации не был отменён."
                         )
-                elif code is not None:
+                elif self._state != "stopped" and code is not None:
                     self._state = "failed"
                     self._ready = False
                     self._error = "Привилегированный помощник завершился неожиданно. Запроси права повторно."

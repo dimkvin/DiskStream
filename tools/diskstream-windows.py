@@ -1,12 +1,12 @@
-"""Development launcher for the elevated Windows raw-disk helper."""
+"""Source and wheel launcher for the elevated Windows raw-disk helper."""
 
 from __future__ import annotations
 
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-SRC = ROOT / "src"
+HERE = Path(__file__).resolve().parent
+SRC = HERE.parent.parent if HERE.name == "_launchers" else HERE.parent / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
