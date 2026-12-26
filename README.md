@@ -149,6 +149,8 @@ python -m tools.pyencase make_nuitka_onefile
 
 `build` создаёт standalone, `make` — сборку и установщик, `make_nuitka_onefile` — вариант в `output/portable/`. На флешку нужно копировать весь каталог `output/portable/`. Системные утилиты Linux устанавливаются отдельно. Конфигурация: [pyproject.toml](pyproject.toml). Подробнее: [спецификация](SPEC.md) · [Windows](docs/windows-backend.md) · [пакет зависимостей Debian](packaging/system-deps/README.md).
 
+Команда `make` в корне репозитория выбирает portable на Linux и Windows. На macOS она запускает `python3 -m tools.pyencase make` для экспериментальной сборки `.app` и `.dmg` с Xcode Command Line Tools. Операции с локальными физическими дисками macOS пока не поддерживаются.
+
 ## Как помочь / Contributing
 
 Полезны отзывы о первом запуске, переводы и результаты проверок на запасных носителях. В [Issues](https://github.com/dimkvin/DiskStream/issues) укажи ОС, версию, шаги и ожидаемый результат. Удали из журнала пароли, адреса, имена пользователей и серийные номера. Для изменений кода открой pull request с описанием проверки. [Как добавить язык](CONTRIBUTING.md).

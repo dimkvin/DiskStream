@@ -1,10 +1,26 @@
 from __future__ import annotations
 
+import shutil
+import subprocess
 import tomllib
 from pathlib import Path
 
+import pytest
+
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.mark.skipif(not shutil.which("make"), reason="make is not installed")
+@pytest.mark.parametrize("system, command", [
+    ("Darwin", "make"),
+    ("Linux", "make_nuitka_onefile"),
+    ("MINGW64_NT", "make_nuitka_onefile"),
+])
+def test_default_make_selects_native_build(system, command):
+    result = subprocess.run(["make", "-n", f"UNAME_S={system}"], cwd=ROOT,
+                            text=True, capture_output=True, check=True)
+    assert result.stdout.strip() == f"python3 -m tools.pyencase {command}"
 
 
 def test_pyencase_uses_package_mode_and_pyside6_plugin_for_nuitka():

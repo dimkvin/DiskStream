@@ -138,6 +138,8 @@ python -m tools.pyencase make_nuitka_onefile   # portable
 
 Copy the entire `output/portable/` directory when moving a portable build. Linux system tools remain external. See [pyproject.toml](pyproject.toml) for configuration and [SPEC.md](SPEC.md) for the detailed Russian specification.
 
+Running `make` at the repository root selects portable builds on Linux and Windows. On macOS it runs `python3 -m tools.pyencase make` for experimental `.app` and `.dmg` packaging with Xcode Command Line Tools. Local physical disk operations on macOS are currently unsupported.
+
 ## Contributing and license
 
 We welcome [issues](https://github.com/dimkvin/DiskStream/issues), translations and pull requests in English or Russian. Include the OS, version, steps, expected result and actual behavior. Remove credentials, hostnames, usernames and serial numbers from logs. See [CONTRIBUTING.md](CONTRIBUTING.md).
