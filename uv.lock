@@ -11,7 +11,7 @@ resolution-markers = [
 [manifest]
 members = [
     "diskstream",
-    "pyencase",
+    "pyencase-cli",
 ]
 
 [[package]]
@@ -835,7 +835,7 @@ wheels = [
 ]
 
 [[package]]
-name = "pyencase"
+name = "pyencase-cli"
 version = "0.3.0"
 source = { editable = "tools/pyencase" }
 dependencies = [
