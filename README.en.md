@@ -7,6 +7,9 @@
   <a href="#remote-linux-disks">Remote Linux disks</a> ·
   <a href="https://github.com/dimkvin/DiskStream/issues">Issues</a>
 </p>
+<p align="center">
+  <a href="https://web.tribute.tg/d/X1v"><img src="docs/coffee.svg" width="196" alt="Buy Dmitry a coffee via Tribute"></a>
+</p>
 
 DiskStream streams a physical disk or a range of logical sectors directly into a compressed `.img.xz` file. You can back up a single-board computer over SSH without removing its storage, then restore the image to a spare card attached to your PC.
 

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="196" height="40" viewBox="0 0 196 40">
+  <title>Buy me a coffee · Tribute</title>
+  <rect x="0.5" y="0.5" width="195" height="39" rx="9" fill="#ffce64" stroke="#e5a839"/>
+  <g fill="#101b32">
+    <path d="M12 15h21v10h-2v3h-3v2H17v-2h-3v-3h-2zM33 17h5v2h2v5h-2v2h-5v-3h4v-3h-4zM10 32h26v2H10z"/>
+    <path d="M17 7h2v3h2v3h-2v-2h-2zm7-2h2v4h2v4h-2v-3h-2z"/>
+    <path d="M18 19h2v-1h2v2h1v-2h2v1h2v3h-1v1h-1v1h-1v1h-3v-1h-1v-1h-1v-1h-1z" fill="#ff7999"/>
+    <text x="49" y="26" font-family="DejaVu Sans, sans-serif" font-size="15" font-weight="bold">Buy me a coffee</text>
+  </g>
+</svg>
