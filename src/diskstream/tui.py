@@ -7,6 +7,7 @@ from dataclasses import replace
 from PySide6.QtWidgets import QApplication, QCheckBox, QComboBox, QLineEdit, QMessageBox
 
 from .i18n import tr
+from . import _chime
 from .app import MainWindow, WINDOW_TITLE
 from .holidays import greeting, theme_names
 from .settings import THEMES
@@ -245,7 +246,8 @@ class Terminal:
         self.put(height - 4, 1, w.validation_notice.text() or status, 4 if w.validation_notice.text() else 0)
         self.put(height - 3, 1, tr("{0}%   Esc: остановить", w.progress.value()) if busy else
                  tr("[F9] {0}    [F6] Запросить права", w.start_button.text()), 3 if reading else 2)
-        self.put(height - 1, 1, tr("Tab / ↑↓: поле   Enter: изменить   F1: о программе   F4: журнал   F10: выход"), 1)
+        self.put(height - 1, 1, tr("Tab/↑↓: поле  Enter: изменить  F1: инфо  F4: журнал  F7: звук {0}  F10: выход",
+                                   "+" if w.settings.sound else "−"), 1)
         return items[self.focus]
 
     def loop(self, w):
@@ -276,9 +278,14 @@ class Terminal:
                             "        ▀\n\n© 2026 dimkvin · MIT\n" + greeting(w.settings.theme))
             elif key == curses.KEY_F4:
                 self.notice(tr("Журнал"), w.log.toPlainText() or tr("Нет сообщений"))
-            elif key == curses.KEY_F5:
-                theme = THEMES[(THEMES.index(w.settings.theme) + 1) % len(THEMES)]
-                updated = replace(w.settings, theme=theme)
+            elif key in (curses.KEY_F5, curses.KEY_F7):
+                if key == curses.KEY_F7:
+                    updated = replace(w.settings, sound=not w.settings.sound)
+                    if updated.sound:
+                        _chime.play()
+                else:
+                    theme = THEMES[(THEMES.index(w.settings.theme) + 1) % len(THEMES)]
+                    updated = replace(w.settings, theme=theme)
                 try:
                     updated.save(w.settings_file, w.settings)
                 except (OSError, ValueError) as exc:

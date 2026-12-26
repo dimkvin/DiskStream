@@ -78,6 +78,8 @@ py -3 -m venv .venv
 
 В **⚙ → Оформление** доступны «Неон» (по умолчанию), «Рождество» с гирляндой и «Новый год» со снежинками. Нажми **ОК**, чтобы сменить тему без перезапуска. В терминале Linux темы переключаются по **F5**. Без сохранения в `DiskStream.ini` выбор действует до выхода. В праздничных темах загляни в **F1**.
 
+**Звук выключен по умолчанию.** Включи «Тихий звук при успешном завершении» в ⚙ или нажми **F7** в терминале Linux. Короткий перезвон прозвучит для пробы и после успешной операции. В Linux нужен `paplay`, `pw-play` или `aplay`. Если звук недоступен, программа продолжит работу без него.
+
 *Russian is the default. Choose English under ⚙ → Language after restart, save and reopen the app. Use `--lang en` or `--lang ru` for one session. Some system and helper diagnostics may remain in Russian.*
 
 ```bash

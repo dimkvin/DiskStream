@@ -10,6 +10,44 @@ from diskstream.core import Disk, Partition
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Linux settings dialog")
+def test_optional_completion_sound(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    qt = QApplication.instance() or QApplication([])
+    ini = tmp_path / "DiskStream.ini"
+    monkeypatch.setattr(app, "settings_path", lambda: ini)
+    monkeypatch.setattr(app, "enumerate_disks", lambda **kwargs: [])
+    played = []
+    monkeypatch.setattr(app._chime, "play", lambda: played.append(True))
+    window = app.MainWindow()
+    window.messages = SimpleNamespace(critical=lambda *args: None, information=lambda *args: None)
+    try:
+        assert not window.settings.sound
+        window.active_worker = SimpleNamespace(success=True, message="test")
+        window._operation_completed()
+        assert not played
+
+        def enable():
+            dialog = qt.activeModalWidget()
+            dialog.findChild(QCheckBox, "sound").click()
+            dialog.findChild(QCheckBox, "saveSettings").setChecked(True)
+            dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Ok).click()
+
+        QTimer.singleShot(0, enable)
+        window._open_settings()
+        assert app.Settings.load(ini).sound
+        assert len(played) == 1
+        for success in (False, True):
+            window.active_worker = SimpleNamespace(success=success, message="test")
+            window._operation_completed()
+            assert len(played) == 1 + success
+    finally:
+        window.active_worker = None
+        window.close()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Linux settings dialog")
 def test_holiday_theme_switch_keeps_disk_selection(monkeypatch, tmp_path):
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
     qt = QApplication.instance() or QApplication([])
@@ -26,7 +64,7 @@ def test_holiday_theme_switch_keeps_disk_selection(monkeypatch, tmp_path):
                 dialog = qt.activeModalWidget()
                 picker = dialog.findChild(app.FormComboBox, "themePicker")
                 picker.setCurrentIndex(picker.findData(theme))
-                dialog.findChild(QCheckBox).setChecked(True)
+                dialog.findChild(QCheckBox, "saveSettings").setChecked(True)
                 dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Ok).click()
 
             QTimer.singleShot(0, submit)
@@ -61,7 +99,7 @@ def test_linux_ignores_saved_tool_paths(monkeypatch, tmp_path):
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Linux-only settings dialog")
-def test_linux_settings_offer_only_ini_persistence(monkeypatch, tmp_path):
+def test_linux_settings_offer_sound_and_ini_persistence(monkeypatch, tmp_path):
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
     qt = QApplication.instance() or QApplication([])
     ini = tmp_path / "DiskStream.ini"
@@ -77,15 +115,15 @@ def test_linux_settings_offer_only_ini_persistence(monkeypatch, tmp_path):
                 if isinstance(dialog, QDialog):
                     checkboxes = dialog.findChildren(QCheckBox)
                     observed.append((len(checkboxes), len(dialog.findChildren(QLineEdit))))
-                    if len(checkboxes) == 1:
-                        checkboxes[0].setChecked(enabled)
+                    if len(checkboxes) == 2:
+                        dialog.findChild(QCheckBox, "saveSettings").setChecked(enabled)
                         dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Ok).click()
                     else:
                         dialog.reject()
 
             QTimer.singleShot(0, submit)
             window._open_settings()
-            assert observed == [(1, 0)]
+            assert observed == [(2, 0)]
             assert ini.exists() == enabled
             if enabled:
                 assert ini.read_text(encoding="utf-8").strip() == "[DiskStream]"

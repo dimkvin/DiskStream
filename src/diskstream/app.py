@@ -70,7 +70,7 @@ from .holidays import PALETTES, greeting, ribbon, stylesheet, theme_names
 from .windows_tools import dd_version, external_dd, xz_version
 
 
-from . import __display_name__, __version__
+from . import __display_name__, __version__, _chime
 
 APP_TITLE = __display_name__
 WINDOW_TITLE = f"{APP_TITLE} {__version__}"
@@ -1597,6 +1597,7 @@ class MainWindow(QMainWindow):
         layout = QVBoxLayout(dialog)
         tool_settings = self._windows_tool_settings(dialog, layout) if os.name == "nt" else None
         save = FormCheckBox(tr("Сохранять настройки в DiskStream.ini рядом с программой"))
+        save.setObjectName("saveSettings")
         save.setChecked(self.settings.persistent)
         language = FormComboBox()
         for code, name in LANGUAGES.items():
@@ -1612,6 +1613,11 @@ class MainWindow(QMainWindow):
         theme.setCurrentIndex(theme.findData(self.settings.theme))
         layout.addWidget(QLabel(tr("Оформление")))
         layout.addWidget(theme)
+        sound = FormCheckBox(tr("Тихий звук при успешном завершении"))
+        sound.setObjectName("sound")
+        sound.setChecked(self.settings.sound)
+        sound.toggled.connect(lambda enabled: _chime.play() if enabled else None)
+        layout.addWidget(sound)
         def reset_language(checked):
             if not checked:
                 language.setCurrentIndex(language.findData("ru"))
@@ -1631,7 +1637,8 @@ class MainWindow(QMainWindow):
                 else:
                     updated = tool_settings(save.isChecked())
                     updated.xz_path(self.settings_file.parent)
-                updated = replace(updated, language=language.currentData(), theme=theme.currentData())
+                updated = replace(updated, language=language.currentData(), theme=theme.currentData(),
+                                  sound=sound.isChecked())
                 if updated != self.settings:
                     updated.save(self.settings_file, self.settings)
             except (DiskStreamError, OSError, ValueError) as exc:
@@ -1644,7 +1651,7 @@ class MainWindow(QMainWindow):
             dialog.accept()
             if changed_theme:
                 self._apply_styles()
-            if changed_tools or not changed_theme:
+            if changed_tools:
                 self._image_selected()
 
         buttons.accepted.connect(apply_settings)
@@ -3146,6 +3153,8 @@ class MainWindow(QMainWindow):
         self._update_source_scan_status()
         self._log(message)
         if success:
+            if self.settings.sound:
+                _chime.play()
             self.messages.information(self, "DiskStream", message)
             self.refresh_images()
         else:

@@ -30,6 +30,7 @@ class Settings:
     windows_tools_folder: str = ""
     language: str = "ru"
     theme: str = "neon"
+    sound: bool = False
 
     def __post_init__(self):
         if self.xz_folder in {".", ".."} or self.xz_folder.endswith((" ", ".")) or any(
@@ -62,6 +63,7 @@ class Settings:
             windows_tools_folder=config.get("DiskStream", "windows_tools_folder", fallback=""),
             language=language if language in LANGUAGES else "ru",
             theme=theme if theme in THEMES else "neon",
+            sound=config.get("DiskStream", "sound", fallback="off").lower() == "on",
         )
 
     def save(self, path: Path, previous: "Settings") -> None:
@@ -74,6 +76,8 @@ class Settings:
             raise ValueError(tr("Файл {0} уже существует. DiskStream не будет его перезаписывать.", path))
         config = configparser.ConfigParser(interpolation=None)
         config.add_section("DiskStream")
+        if self.sound:
+            config["DiskStream"]["sound"] = "on"
         if self.theme != "neon":
             config["DiskStream"]["theme"] = self.theme
         if self.language != "ru":

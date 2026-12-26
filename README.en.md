@@ -66,6 +66,8 @@ The default language is Russian. For a permanent change, select **⚙ → Langua
 
 Choose **⚙ → Theme** for Neon (default), Christmas lights or New Year snowflakes. Press **OK** to apply immediately. In the Linux terminal, press **F5** to cycle themes. The selection lasts until exit unless saving to `DiskStream.ini` is enabled. Try **F1** for a seasonal greeting.
 
+**Sound is off by default.** Enable “Soft sound on successful completion” in ⚙ or press **F7** in the Linux terminal. A brief chime plays on enable and after successful operations. Linux uses `paplay`, `pw-play` or `aplay` when available. DiskStream works without audio.
+
 ## Create your first image
 
 1. Press **F2 · Read**. Choose a disk under **From**. Under **To**, choose a directory on a **different physical disk** and enter an `.img.xz` name.
