@@ -18,6 +18,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "pytest>=8.0",
+    "cryptography",  # tests/test_remote_linux.py импортирует InvalidTag напрямую
 ]
 
 [project.scripts]
