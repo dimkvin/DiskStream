@@ -429,11 +429,13 @@ dependencies = [
 
 [package.optional-dependencies]
 dev = [
+    { name = "cryptography" },
     { name = "pytest" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "cryptography", marker = "extra == 'dev'" },
     { name = "paramiko", specifier = ">=3.5" },
     { name = "pyside6", specifier = ">=6.8" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0" },
@@ -837,12 +839,16 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+dev = [
+    { name = "pytest" },
+]
 nogit = [
     { name = "dulwich" },
 ]
 tui = [
     { name = "keyring" },
     { name = "packaging" },
+    { name = "rich" },
     { name = "textual" },
     { name = "twine" },
 ]
@@ -855,11 +861,13 @@ requires-dist = [
     { name = "nuitka" },
     { name = "packaging", marker = "extra == 'tui'", specifier = ">=24" },
     { name = "pyinstaller" },
+    { name = "pytest", marker = "extra == 'dev'", specifier = ">=8" },
     { name = "qrcode" },
+    { name = "rich", marker = "extra == 'tui'", specifier = ">=13" },
     { name = "textual", marker = "extra == 'tui'", specifier = ">=3,<9" },
     { name = "twine", marker = "extra == 'tui'", specifier = ">=6" },
 ]
-provides-extras = ["tui", "nogit"]
+provides-extras = ["tui", "dev", "nogit"]
 
 [[package]]
 name = "pycparser"
